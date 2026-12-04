@@ -1,0 +1,342 @@
+<!-- =========================================================================
+     NAMA FILE : admin.html
+     FUNGSI    : Panel Admin (Kalibrasi Offset XYZ, 4 Grafik Terpisah & Email)
+     ========================================================================= -->
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Panel Admin - EWS Tanah Longsor</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <header class="topbar">
+        <div class="brand">
+            <h1>EWS TANAH LONGSOR — ADMIN</h1>
+            <p>Panel Kalibrasi Offset XYZ, Ambang Batas & Pelaporan Email</p>
+        </div>
+        <div class="header-controls">
+            <div class="clock-box">
+                <span class="label">WAKTU SERVER</span>
+                <span id="jam-realtime">--:--:--</span>
+            </div>
+            <button type="button" id="btn-theme-toggle" class="btn-theme" title="Ganti Tema Gelap / Terang">
+                ☀️ Mode Terang
+            </button>
+            <span id="admin-badge-nav" class="admin-pill hidden">Admin Aktif</span>
+            <a href="index.html" class="btn-outline">Lihat Web Publik</a>
+            <button type="button" id="btn-logout" class="btn-danger hidden">Logout</button>
+        </div>
+    </header>
+
+    <section id="admin-login-section" class="login-page-wrapper">
+        <div class="login-card">
+            <h2 style="margin-bottom: 6px; color: var(--accent);">Login Administrator</h2>
+            <p class="subtitle">Autentikasi diverifikasi langsung melalui server Google Sheets (Tab Admin).</p>
+            <form id="form-login">
+                <label for="username">Username</label>
+                <input type="text" id="username" placeholder="Masukkan username admin" autocomplete="username" required>
+                
+                <label for="password">Password</label>
+                <input type="password" id="password" placeholder="Masukkan password admin" autocomplete="current-password" required>
+                
+                <div class="modal-actions">
+                    <a href="index.html" class="btn-secondary">Kembali</a>
+                    <button type="submit" id="btn-submit-login" class="btn-primary">Masuk Panel</button>
+                </div>
+            </form>
+        </div>
+    </section>
+
+    <div id="admin-workspace" class="hidden">
+
+        <div id="disaster-banner" class="banner status-aman">
+            <div class="banner-indicator"></div>
+            <div>
+                <h2 id="status-title">STATUS: AMAN (NORMAL)</h2>
+                <p id="status-desc">Kondisi lereng stabil. Tidak terdeteksi pergerakan tanah atau cuaca ekstrem.</p>
+            </div>
+        </div>
+
+        <main class="dashboard-container">
+
+            <!-- KARTU TELEMETRI REALTIME (8 KARTU) -->
+            <section class="sensor-grid">
+                <div class="card metric-card">
+                    <span class="metric-title">SUMBU X (ΔX)</span>
+                    <div class="metric-value" id="val-x">0.00</div>
+                    <span class="metric-sub">Raw Ax: <span id="raw-x">0.00</span> m/s²</span>
+                </div>
+                <div class="card metric-card">
+                    <span class="metric-title">SUMBU Y (ΔY)</span>
+                    <div class="metric-value" id="val-y">0.00</div>
+                    <span class="metric-sub">Raw Ay: <span id="raw-y">0.00</span> m/s²</span>
+                </div>
+                <div class="card metric-card">
+                    <span class="metric-title">SUMBU Z (ΔZ)</span>
+                    <div class="metric-value" id="val-z">0.00</div>
+                    <span class="metric-sub">Raw Az: <span id="raw-z">0.00</span> m/s²</span>
+                </div>
+                <div class="card metric-card">
+                    <span class="metric-title">SUDUT BOLA (θ / φ)</span>
+                    <div class="metric-value" id="val-theta">0.00°</div>
+                    <span class="metric-sub">Azimut φ: <span id="val-phi">0.0°</span> | Bahaya: ≥<span id="disp-dt">15</span>°</span>
+                </div>
+                <div class="card metric-card">
+                    <span class="metric-title">KELEMBAPAN TANAH</span>
+                    <div class="metric-value" id="val-humi">0%</div>
+                    <span class="metric-sub">Soil Moisture | Bahaya: ≥<span id="disp-dh">85</span>%</span>
+                </div>
+                <div class="card metric-card">
+                    <span class="metric-title">SUHU UDARA</span>
+                    <div class="metric-value" id="val-air-temp">0.0 °C</div>
+                    <span class="metric-sub">Suhu Lingkungan Lereng</span>
+                </div>
+                <div class="card metric-card">
+                    <span class="metric-title">HUMIDITY UDARA</span>
+                    <div class="metric-value" id="val-air-humi">0%</div>
+                    <span class="metric-sub">Kelembapan Relatif Udara</span>
+                </div>
+                <div class="card metric-card">
+                    <span class="metric-title">TEKANAN UDARA</span>
+                    <div class="metric-value" id="val-pressure">1013 hPa</div>
+                    <span class="metric-sub">Waspada ≤<span id="disp-wp">1005</span> | Bahaya ≤<span id="disp-dp">998</span></span>
+                </div>
+            </section>
+
+            <!-- PANEL KONTROL KONFIGURASI SPREADSHEET -->
+            <section class="admin-panel" style="border-top: none; padding-top: 0; margin-top: 0; margin-bottom: 24px;">
+                <div class="admin-header">
+                    <h2>Pengaturan Terpusat (Tab Konfigurasi, Admin & IOT)</h2>
+                    <span class="badge-admin">Sinkronisasi Global</span>
+                </div>
+
+                <div class="admin-controls-grid">
+                    <!-- KONTROL 1: AUTO-ZERO KALIBRASI TITIK NOL OFFSET (X, Y, Z) -->
+                    <div class="card">
+                        <h3>1. Kalibrasi Titik Nol Offset Kartesian (X, Y, Z)</h3>
+                        <p class="subtitle">Tangkap nilai raw <b>Ax, Ay, Az</b> saat ini ke sel <b>A2:C2</b> tab Konfigurasi sehingga <b>ΔX=0, ΔY=0, ΔZ=0</b>.</p>
+                        
+                        <div class="live-raw-box">
+                            <span>Pembacaan Raw Saat Ini:</span>
+                            <strong id="admin-live-raw">Ax: 0.00 | Ay: 0.00 | Az: 0.00</strong>
+                        </div>
+
+                        <button type="button" id="btn-instant-zero" class="btn-zero full-width">
+                            ⚡ JADIKAN POSISI SEKARANG = (0, 0, 0)
+                        </button>
+
+                        <div class="divider-text">atau atur offset manual per sumbu:</div>
+
+                        <div class="offset-inputs">
+                            <div>
+                                <label for="offset-x">Offset Sumbu X</label>
+                                <input type="number" id="offset-x" value="0.00" step="0.01">
+                            </div>
+                            <div>
+                                <label for="offset-y">Offset Sumbu Y</label>
+                                <input type="number" id="offset-y" value="0.00" step="0.01">
+                            </div>
+                            <div>
+                                <label for="offset-z">Offset Sumbu Z</label>
+                                <input type="number" id="offset-z" value="0.00" step="0.01">
+                            </div>
+                        </div>
+                        <div class="btn-row">
+                            <button type="button" id="btn-reset-zero" class="btn-secondary">Reset ke 0</button>
+                            <button type="button" id="btn-save-offset" class="btn-primary">Simpan Offset Manual</button>
+                        </div>
+                    </div>
+
+                    <!-- KONTROL 2: PENGATURAN AMBANG BATAS (WASPADA & BAHAYA) -->
+                    <div class="card">
+                        <h3>2. Pengaturan Ambang Batas Bencana (Threshold)</h3>
+                        <p class="subtitle">Notifikasi email otomatis terkirim ke seluruh admin di tab <b>Admin</b> saat status mencapai <b>BAHAYA</b>.</p>
+
+                        <div class="threshold-grid">
+                            <div class="th-group">
+                                <span class="th-label">Sudut Kemiringan Bola θ (°)</span>
+                                <div class="th-inputs">
+                                    <div>
+                                        <label for="warn-tilt" class="lbl-warn">Waspada (≥)</label>
+                                        <input type="number" id="warn-tilt" value="7" step="0.5">
+                                    </div>
+                                    <div>
+                                        <label for="danger-tilt" class="lbl-danger">Bahaya (≥)</label>
+                                        <input type="number" id="danger-tilt" value="15" step="0.5">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="th-group">
+                                <span class="th-label">Kelembapan Tanah (%)</span>
+                                <div class="th-inputs">
+                                    <div>
+                                        <label for="warn-humi" class="lbl-warn">Waspada (≥)</label>
+                                        <input type="number" id="warn-humi" value="70" step="1">
+                                    </div>
+                                    <div>
+                                        <label for="danger-humi" class="lbl-danger">Bahaya (≥)</label>
+                                        <input type="number" id="danger-humi" value="85" step="1">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="th-group">
+                                <span class="th-label">Tekanan Udara (hPa)</span>
+                                <div class="th-inputs">
+                                    <div>
+                                        <label for="warn-press" class="lbl-warn">Waspada (≤)</label>
+                                        <input type="number" id="warn-press" value="1005" step="1">
+                                    </div>
+                                    <div>
+                                        <label for="danger-press" class="lbl-danger">Bahaya (≤)</label>
+                                        <input type="number" id="danger-press" value="998" step="1">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <button type="button" id="btn-save-threshold" class="btn-primary full-width">
+                            Simpan Pengaturan Ambang Batas
+                        </button>
+                    </div>
+                </div>
+
+                <!-- KONTROL 3: KIRIM LAPORAN & DATA KE EMAIL ADMIN -->
+                <div class="card" style="margin-top: 20px; border-color: rgba(14, 165, 233, 0.45);">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+                        <div>
+                            <h3 style="color: var(--accent);">3. Kirim Laporan & Data Telemetri via Email</h3>
+                            <p class="subtitle" style="margin-bottom: 0;">
+                                Mengirim ringkasan pembacaan terbaru beserta lampiran CSV riwayat tab <b>IOT</b> ke alamat email pada tab <b>Admin</b>.
+                            </p>
+                        </div>
+                        <span class="badge" id="admin-email-count">Memuat daftar email...</span>
+                    </div>
+
+                    <div class="email-dispatch-grid">
+                        <div>
+                            <label for="email-target-mode">Tujuan Pengiriman Email</label>
+                            <select id="email-target-mode">
+                                <option value="single">Kirim ke Email Saya (Admin Login)</option>
+                                <option value="all">Kirim ke Semua Email Admin (Tab Admin)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="email-include-csv">Lampiran File Data</label>
+                            <select id="email-include-csv">
+                                <option value="1">Sertakan Lampiran CSV Data IOT</option>
+                                <option value="0">Hanya Ringkasan di Badan Email</option>
+                            </select>
+                        </div>
+                        <div>
+                            <button type="button" id="btn-send-email-report" class="btn-primary" style="width: 100%; padding: 10px 20px;">
+                                📧 Kirim Data ke Email
+                            </button>
+                        </div>
+                    </div>
+                    <p class="hint" id="email-recipient-preview">Penerima aktif: -</p>
+                </div>
+
+                <!-- KONTROL 4: RESET RIWAYAT TAB IOT -->
+                <div class="card" style="margin-top: 20px; border-color: rgba(239, 68, 68, 0.4);">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+                        <div>
+                            <h3 style="color: var(--bahaya);">4. Reset Riwayat Log Data (Tab IOT)</h3>
+                            <p class="subtitle" style="margin-bottom: 0;">
+                                Menghapus seluruh baris rekaman data sensor di tab <b>IOT</b> (header tetap aman, pengaturan offset & threshold tidak berubah).
+                            </p>
+                        </div>
+                        <button type="button" id="btn-reset-logdata" class="btn-danger">
+                            🗑️ Kosongkan Data IOT
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- PRATINJAU VISUAL 3D BOLA & 4 GRAFIK TERPISAH -->
+            <section class="visual-grid">
+                <div class="card visual-card">
+                    <div class="card-header">
+                        <h3>Pratinjau 3D Tiang Sensor (Transformasi Koordinat Bola r, θ, φ)</h3>
+                        <span class="badge" id="sync-status">Menghubungkan...</span>
+                    </div>
+                    <div id="threejs-container"></div>
+                    <p class="hint">Tiang solid sejajar dengan bayangan referensi (θ = 0.00°) setelah kalibrasi offset XYZ ditekan.</p>
+                </div>
+
+                <div class="card visual-card">
+                    <div class="charts-toolbar">
+                        <h3>Grafik Pemantauan Parameter Sensor</h3>
+                        <div class="charts-filter-box">
+                            <label for="time-range-select">Rentang Waktu:</label>
+                            <select id="time-range-select">
+                                <option value="1h">1 Jam Terakhir (HH:MM)</option>
+                                <option value="1d" selected>1 Hari Terakhir (HH:MM)</option>
+                                <option value="1w">1 Minggu Terakhir (DD/MM/YY)</option>
+                                <option value="all">Semua Data (DD/MM/YY)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="charts-4-grid">
+                        <div class="sub-chart-box">
+                            <div class="sub-chart-title">Grafik 1 — Pergeseran Sumbu X, Y, Z (m/s²)</div>
+                            <div class="chart-wrapper"><canvas id="chartXYZ"></canvas></div>
+                        </div>
+                        <div class="sub-chart-box">
+                            <div class="sub-chart-title">Grafik 2 — Suhu Udara (°C)</div>
+                            <div class="chart-wrapper"><canvas id="chartTemp"></canvas></div>
+                        </div>
+                        <div class="sub-chart-box">
+                            <div class="sub-chart-title">Grafik 3 — Humidity Tanah & Udara (%)</div>
+                            <div class="chart-wrapper"><canvas id="chartHumi"></canvas></div>
+                        </div>
+                        <div class="sub-chart-box">
+                            <div class="sub-chart-title">Grafik 4 — Tekanan Udara (hPa)</div>
+                            <div class="chart-wrapper"><canvas id="chartPress"></canvas></div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- LOG DATA SPREADSHEET -->
+            <section class="card">
+                <div class="table-header">
+                    <h3>5. Log Data Telemetri (Google Sheets — Tab IOT)</h3>
+                    <button type="button" id="btn-download-csv" class="btn-outline">Export CSV</button>
+                </div>
+                <div class="table-responsive">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Timeline</th>
+                                <th>Sumbu X</th>
+                                <th>Sumbu Y</th>
+                                <th>Sumbu Z</th>
+                                <th>Humidity Tanah</th>
+                                <th>Suhu Udara</th>
+                                <th>Humidity Udara</th>
+                                <th>Tekanan</th>
+                                <th>Keterangan</th>
+                                <th>Status ESP</th>
+                                <th>Status Data</th>
+                            </tr>
+                        </thead>
+                        <tbody id="table-log-body"></tbody>
+                    </table>
+                </div>
+            </section>
+
+        </main>
+    </div>
+
+    <script src="config.js"></script>
+    <script src="admin.js"></script>
+</body>
+</html>

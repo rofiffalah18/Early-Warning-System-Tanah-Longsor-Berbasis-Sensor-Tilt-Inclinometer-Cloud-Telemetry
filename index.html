@@ -1,0 +1,166 @@
+<!-- =========================================================================
+     NAMA FILE : index.html
+     FUNGSI    : Halaman Utama Publik / Viewer (3D Bola + 4 Grafik Terpisah)
+     ========================================================================= -->
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EWS Tanah Longsor - Live Monitoring</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <header class="topbar">
+        <div class="brand">
+            <h1>EWS TANAH LONGSOR</h1>
+            <p>Sistem Peringatan Dini Berbasis Sensor Tilt/Inclinometer & Cloud Telemetry</p>
+        </div>
+        <div class="header-controls">
+            <div class="clock-box">
+                <span class="label">WAKTU SERVER</span>
+                <span id="jam-realtime">--:--:--</span>
+            </div>
+            <button type="button" id="btn-theme-toggle" class="btn-theme" title="Ganti Tema Gelap / Terang">
+                ☀️ Mode Terang
+            </button>
+            <a href="admin.html" class="btn-outline">Panel Admin</a>
+        </div>
+    </header>
+
+    <div id="disaster-banner" class="banner status-aman">
+        <div class="banner-indicator"></div>
+        <div>
+            <h2 id="status-title">STATUS: AMAN (NORMAL)</h2>
+            <p id="status-desc">Kondisi lereng stabil. Tidak terdeteksi pergerakan tanah atau cuaca ekstrem.</p>
+        </div>
+    </div>
+
+    <main class="dashboard-container">
+        
+        <section class="sensor-grid">
+            <div class="card metric-card">
+                <span class="metric-title">SUMBU X (ΔX)</span>
+                <div class="metric-value" id="val-x">0.00</div>
+                <span class="metric-sub">Raw Ax: <span id="raw-x">0.00</span> m/s²</span>
+            </div>
+            <div class="card metric-card">
+                <span class="metric-title">SUMBU Y (ΔY)</span>
+                <div class="metric-value" id="val-y">0.00</div>
+                <span class="metric-sub">Raw Ay: <span id="raw-y">0.00</span> m/s²</span>
+            </div>
+            <div class="card metric-card">
+                <span class="metric-title">SUMBU Z (ΔZ)</span>
+                <div class="metric-value" id="val-z">0.00</div>
+                <span class="metric-sub">Raw Az: <span id="raw-z">0.00</span> m/s²</span>
+            </div>
+            <div class="card metric-card">
+                <span class="metric-title">SUDUT BOLA (θ / φ)</span>
+                <div class="metric-value" id="val-theta">0.00°</div>
+                <span class="metric-sub">Azimut φ: <span id="val-phi">0.0°</span> | Bahaya: ≥<span id="disp-dt">15</span>°</span>
+            </div>
+            <div class="card metric-card">
+                <span class="metric-title">KELEMBAPAN TANAH</span>
+                <div class="metric-value" id="val-humi">0%</div>
+                <span class="metric-sub">Soil Moisture | Bahaya: ≥<span id="disp-dh">85</span>%</span>
+            </div>
+            <div class="card metric-card">
+                <span class="metric-title">SUHU UDARA</span>
+                <div class="metric-value" id="val-air-temp">0.0 °C</div>
+                <span class="metric-sub">Suhu Lingkungan Lereng</span>
+            </div>
+            <div class="card metric-card">
+                <span class="metric-title">HUMIDITY UDARA</span>
+                <div class="metric-value" id="val-air-humi">0%</div>
+                <span class="metric-sub">Kelembapan Relatif Udara</span>
+            </div>
+            <div class="card metric-card">
+                <span class="metric-title">TEKANAN UDARA</span>
+                <div class="metric-value" id="val-pressure">1013 hPa</div>
+                <span class="metric-sub">Waspada ≤<span id="disp-wp">1005</span> | Bahaya ≤<span id="disp-dp">998</span></span>
+            </div>
+        </section>
+
+        <section class="visual-grid">
+            <!-- VISUALISASI 3D KOORDINAT BOLA -->
+            <div class="card visual-card">
+                <div class="card-header">
+                    <h3>Simulasi 3D Tiang Sensor (Transformasi Koordinat Bola r, θ, φ)</h3>
+                    <span class="badge" id="sync-status">Menghubungkan...</span>
+                </div>
+                <div id="threejs-container"></div>
+                <p class="hint">Vektor Kartesian terkoreksi offset (ΔX, ΔY, ΔZ) dikonversi ke sudut elevasi θ dan azimut φ untuk memutar tiang 3D.</p>
+            </div>
+
+            <!-- 4 GRAFIK TERPISAH + DROPDOWN RENTANG WAKTU -->
+            <div class="card visual-card">
+                <div class="charts-toolbar">
+                    <h3>Grafik Pemantauan Parameter Sensor</h3>
+                    <div class="charts-filter-box">
+                        <label for="time-range-select">Rentang Waktu:</label>
+                        <select id="time-range-select">
+                            <option value="1h">1 Jam Terakhir (HH:MM)</option>
+                            <option value="1d" selected>1 Hari Terakhir (HH:MM)</option>
+                            <option value="1w">1 Minggu Terakhir (DD/MM/YY)</option>
+                            <option value="all">Semua Data (DD/MM/YY)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="charts-4-grid">
+                    <div class="sub-chart-box">
+                        <div class="sub-chart-title">Grafik 1 — Pergeseran Sumbu X, Y, Z (m/s²)</div>
+                        <div class="chart-wrapper"><canvas id="chartXYZ"></canvas></div>
+                    </div>
+                    <div class="sub-chart-box">
+                        <div class="sub-chart-title">Grafik 2 — Suhu Udara (°C)</div>
+                        <div class="chart-wrapper"><canvas id="chartTemp"></canvas></div>
+                    </div>
+                    <div class="sub-chart-box">
+                        <div class="sub-chart-title">Grafik 3 — Humidity Tanah & Udara (%)</div>
+                        <div class="chart-wrapper"><canvas id="chartHumi"></canvas></div>
+                    </div>
+                    <div class="sub-chart-box">
+                        <div class="sub-chart-title">Grafik 4 — Tekanan Udara (hPa)</div>
+                        <div class="chart-wrapper"><canvas id="chartPress"></canvas></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <section class="card">
+            <div class="table-header">
+                <h3>Riwayat Pemantauan Terkini (Tab IOT)</h3>
+                <button type="button" id="btn-download-csv" class="btn-outline">Unduh Data (CSV)</button>
+            </div>
+            <div class="table-responsive">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Timeline</th>
+                            <th>Sumbu X</th>
+                            <th>Sumbu Y</th>
+                            <th>Sumbu Z</th>
+                            <th>Humidity Tanah</th>
+                            <th>Suhu Udara</th>
+                            <th>Humidity Udara</th>
+                            <th>Tekanan</th>
+                            <th>Keterangan</th>
+                            <th>Status ESP</th>
+                            <th>Status Data</th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-log-body"></tbody>
+                </table>
+            </div>
+        </section>
+
+    </main>
+
+    <script src="config.js"></script>
+    <script src="viewer.js"></script>
+</body>
+</html>
