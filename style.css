@@ -446,34 +446,55 @@ th { background: var(--bg-th); color: var(--text-muted); position: sticky; top: 
 }
 
 @media (max-width: 640px) {
-    .topbar { padding: 14px 16px; flex-direction: column; align-items: flex-start; }
+    .topbar { padding: 14px 16px; flex-direction: column; align-items: stretch; }
     .brand h1 { font-size: 1.15rem; }
+    
+    /* SUSUNAN GRID 2 KOLOM SIMETRIS UNTUK MOBILE (AMAN UNTUK VIEWER & ADMIN) */
     .header-controls {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
         width: 100%;
-        justify-content: space-between;
         align-items: center;
-        gap: 6px;
-        flex-wrap: nowrap;
     }
-    .clock-box { text-align: left; margin-right: 0; }
+    .clock-box {
+        text-align: left;
+        margin-right: 0;
+    }
     .clock-box .label { font-size: 0.65rem; }
-    #jam-realtime { font-size: 0.95rem; }
-    .btn-theme {
-        min-width: 118px;
-        padding: 8px 8px;
-        font-size: 0.78rem;
-    }
+    #jam-realtime { font-size: 0.98rem; }
+    
+    .btn-theme,
     .header-controls .btn-outline,
     .header-controls .btn-danger {
+        width: 100%;
+        min-width: 0;
         padding: 8px 10px;
-        font-size: 0.78rem;
+        font-size: 0.8rem;
+        text-align: center;
         white-space: nowrap;
     }
+    
+    .admin-pill {
+        width: 100%;
+        text-align: center;
+        padding: 7px 10px;
+        font-size: 0.78rem;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* Jika tombol Logout muncul paling akhir (ganjil), buat penuh 2 kolom agar simetris */
+    .header-controls > #btn-logout {
+        grid-column: span 2;
+    }
+
     .banner { width: calc(100% - 32px); margin: 14px auto 0; padding: 12px 14px; }
     .dashboard-container { padding: 14px 16px 32px; }
     .card { padding: 14px; }
     .sub-chart-box { padding: 10px; }
-    .chart-wrapper { height: 210px; }
+    .chart-wrapper { height: 230px; }
     .charts-filter-box { width: 100%; }
     .charts-filter-box select { width: 100%; min-width: 0; }
     .sensor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
