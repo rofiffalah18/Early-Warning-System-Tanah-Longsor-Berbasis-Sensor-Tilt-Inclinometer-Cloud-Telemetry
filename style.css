@@ -91,14 +91,18 @@ html, body {
 .clock-box .label { display: block; font-size: 0.7rem; color: var(--text-muted); letter-spacing: 1px; }
 #jam-realtime { font-family: monospace; font-size: 1.1rem; font-weight: bold; color: var(--text-primary); }
 
+/* Ubah pada bagian .btn-theme di style.css */
 .btn-theme {
     background: var(--bg-subbox);
     color: var(--text-primary);
     border: 1px solid var(--border);
-    padding: 8px 14px;
+    padding: 8px 12px;
     border-radius: 6px;
     font-size: 0.84rem;
     cursor: pointer;
+    min-width: 132px;
+    text-align: center;
+    white-space: nowrap;
 }
 .btn-theme:hover { border-color: var(--accent); }
 
@@ -444,7 +448,27 @@ th { background: var(--bg-th); color: var(--text-muted); position: sticky; top: 
 @media (max-width: 640px) {
     .topbar { padding: 14px 16px; flex-direction: column; align-items: flex-start; }
     .brand h1 { font-size: 1.15rem; }
-    .header-controls { width: 100%; justify-content: space-between; gap: 8px; }
+    .header-controls {
+        width: 100%;
+        justify-content: space-between;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: nowrap;
+    }
+    .clock-box { text-align: left; margin-right: 0; }
+    .clock-box .label { font-size: 0.65rem; }
+    #jam-realtime { font-size: 0.95rem; }
+    .btn-theme {
+        min-width: 118px;
+        padding: 8px 8px;
+        font-size: 0.78rem;
+    }
+    .header-controls .btn-outline,
+    .header-controls .btn-danger {
+        padding: 8px 10px;
+        font-size: 0.78rem;
+        white-space: nowrap;
+    }
     .banner { width: calc(100% - 32px); margin: 14px auto 0; padding: 12px 14px; }
     .dashboard-container { padding: 14px 16px 32px; }
     .card { padding: 14px; }
