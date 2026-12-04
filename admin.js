@@ -383,7 +383,14 @@ function makeBaseChartOptions(yTitle) {
         },
         scales: {
             x: {
-                ticks: { color: '#94a3b8', autoSkip: false, maxRotation: 0, font: { size: 10 } },
+                ticks: {
+                    color: '#94a3b8',
+                    autoSkip: false,
+                    minRotation: 45,
+                    maxRotation: 45,
+                    padding: 6,
+                    font: { size: 10 }
+                },
                 grid: { color: '#1e293b' }
             },
             y: {
