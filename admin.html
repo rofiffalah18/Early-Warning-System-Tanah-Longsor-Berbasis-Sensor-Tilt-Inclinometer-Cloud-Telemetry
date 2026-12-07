@@ -37,18 +37,36 @@
         <div class="login-card">
             <h2 style="margin-bottom: 6px; color: var(--accent);">Login Administrator</h2>
             <p class="subtitle">Autentikasi diverifikasi langsung melalui server Google Sheets (Tab Admin).</p>
-            <form id="form-login">
-                <label for="username">Username</label>
-                <input type="text" id="username" placeholder="Masukkan username admin" autocomplete="username" required>
-                
-                <label for="password">Password</label>
-                <input type="password" id="password" placeholder="Masukkan password admin" autocomplete="current-password" required>
-                
-                <div class="modal-actions">
-                    <a href="index.html" class="btn-secondary">Kembali</a>
-                    <button type="submit" id="btn-submit-login" class="btn-primary">Masuk Panel</button>
-                </div>
-            </form>
+            <form id="login-form" autocomplete="off">
+  <label for="login-username">Username Admin</label>
+  <input
+    type="text"
+    id="login-username"
+    name="ews_no_autofill_user"
+    placeholder="Masukkan username"
+    autocomplete="off"
+    readonly
+    onfocus="this.removeAttribute('readonly');"
+    required
+  />
+
+  <label for="login-password">Password</label>
+  <input
+    type="password"
+    id="login-password"
+    name="ews_no_autofill_pass"
+    placeholder="Masukkan password"
+    autocomplete="new-password"
+    readonly
+    onfocus="this.removeAttribute('readonly');"
+    required
+  />
+
+  <div class="modal-actions">
+    <a href="index.html" class="btn-secondary">Kembali</a>
+    <button type="submit" class="btn-primary">Masuk Panel Admin</button>
+  </div>
+</form>
         </div>
     </section>
 
