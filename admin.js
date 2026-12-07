@@ -1,6 +1,6 @@
 /* =========================================================================
    NAMA FILE : admin.js
-   FUNGSI    : Logika Panel Admin EWS Tanah Longsor (Server-Side Auth & Control)
+   FUNGSI    : Logika Panel Admin EWS Tanah Longsor (No Browser Login History)
    ========================================================================= */
 
 let charts = {};
@@ -15,18 +15,17 @@ let cachedConfig = {
 };
 let isInitialFormLoaded = false;
 
+// Kredensial hanya disimpan di RAM (hilang otomatis saat refresh / tutup tab)
+let activeAdminCredentials = null;
+let pollingTimer = null;
+
 // =========================================================================
-// 1. INISIALISASI HALAMAN, TEMA & SESI LOGIN
+// 1. INISIALISASI HALAMAN, TEMA & PEMBERSIHAN RIWAYAT LOGIN
 // =========================================================================
 document.addEventListener('DOMContentLoaded', () => {
+    clearAllLoginHistory();
     initTheme();
     startRealtimeClock();
-
-    // Cek sesi login tersimpan di sessionStorage
-    const session = getActiveAdminSession();
-    if (session && session.user && session.pass) {
-        unlockAdminWorkspace(session.nama_admin);
-    }
 
     // Event Listener Form Login
     const loginForm = document.getElementById('login-form');
@@ -51,6 +50,32 @@ document.addEventListener('DOMContentLoaded', () => {
     // Event Listener Kontrol Admin (Kalibrasi, Threshold, Email, Clear Log)
     bindAdminControls();
 });
+
+// Bersihkan riwayat sesi & cegah browser menyimpan/menampilkan sisa input login
+window.addEventListener('pageshow', () => {
+    if (!activeAdminCredentials) {
+        clearAllLoginHistory();
+    }
+});
+
+function clearAllLoginHistory() {
+    activeAdminCredentials = null;
+    try {
+        sessionStorage.removeItem('ews_admin_session');
+        localStorage.removeItem('ews_admin_session');
+    } catch (e) {}
+
+    const uField = document.getElementById('login-username');
+    const pField = document.getElementById('login-password');
+    if (uField) {
+        uField.value = '';
+        uField.setAttribute('autocomplete', 'off');
+    }
+    if (pField) {
+        pField.value = '';
+        pField.setAttribute('autocomplete', 'new-password');
+    }
+}
 
 function initTheme() {
     const savedTheme = localStorage.getItem('ews_theme') || 'dark';
@@ -88,17 +113,8 @@ function startRealtimeClock() {
 }
 
 // =========================================================================
-// 2. AUTENTIKASI SERVER-SIDE (TANPA BOCORKAN TAB ADMIN KE BROWSER)
+// 2. AUTENTIKASI SERVER-SIDE (TANPA SIMPAN RIWAYAT DI BROWSER)
 // =========================================================================
-function getActiveAdminSession() {
-    try {
-        const raw = sessionStorage.getItem('ews_admin_session');
-        return raw ? JSON.parse(raw) : null;
-    } catch (e) {
-        return null;
-    }
-}
-
 async function handleAdminLogin(e) {
     e.preventDefault();
     const userInput = document.getElementById('login-username');
@@ -119,13 +135,20 @@ async function handleAdminLogin(e) {
         const data = await res.json();
 
         if (data.authorized) {
-            sessionStorage.setItem('ews_admin_session', JSON.stringify({
+            // Simpan hanya di variabel RAM (tidak di localStorage/sessionStorage)
+            activeAdminCredentials = {
                 user: user,
                 pass: pass,
                 nama_admin: data.nama_admin || user
-            }));
-            unlockAdminWorkspace(data.nama_admin || user);
+            };
+
+            // Langsung kosongkan nilai input DOM agar tidak tertinggal
+            if (userInput) userInput.value = '';
+            if (passInput) passInput.value = '';
+
+            unlockAdminWorkspace(activeAdminCredentials.nama_admin);
         } else {
+            if (passInput) passInput.value = '';
             alert(data.message || 'Username atau Password salah!');
         }
     } catch (err) {
@@ -153,26 +176,28 @@ function unlockAdminWorkspace(adminName) {
     initThreeJS();
     initCharts();
     fetchDashboardData();
-    setInterval(fetchDashboardData, 5000);
+
+    if (pollingTimer) clearInterval(pollingTimer);
+    pollingTimer = setInterval(fetchDashboardData, 5000);
 }
 
 function handleAdminLogout() {
-    sessionStorage.removeItem('ews_admin_session');
-    location.reload();
+    if (pollingTimer) clearInterval(pollingTimer);
+    clearAllLoginHistory();
+    location.replace('admin.html');
 }
 
 async function callProtectedAdminAction(actionName, extraParams = {}) {
-    const session = getActiveAdminSession();
-    if (!session) {
+    if (!activeAdminCredentials) {
         alert('Sesi admin telah berakhir. Silakan login ulang.');
-        location.reload();
+        handleAdminLogout();
         return null;
     }
 
     const query = new URLSearchParams({
         action: actionName,
-        user: session.user,
-        pass: session.pass,
+        user: activeAdminCredentials.user,
+        pass: activeAdminCredentials.pass,
         ...extraParams
     });
 
@@ -192,7 +217,6 @@ async function fetchDashboardData() {
         cachedConfig = data.config || cachedConfig;
         cachedLogs = Array.isArray(data.logs) ? data.logs : [];
 
-        // Isi form konfigurasi sekali saat pertama kali dibuka agar tidak menimpa ketikan admin
         if (!isInitialFormLoaded) {
             populateConfigForms(cachedConfig);
             populateAdminEmailDropdown(data.adminEmails || []);
@@ -221,7 +245,6 @@ function populateConfigForms(cfg) {
 function populateAdminEmailDropdown(emails) {
     const select = document.getElementById('email-target');
     if (!select) return;
-    // Pertahankan opsi bawaan ("all" dan "custom") lalu tambahkan daftar email admin
     const existingCustom = select.querySelector('option[value="custom"]');
     emails.forEach(mail => {
         if (!select.querySelector(`option[value="${mail}"]`)) {
@@ -243,13 +266,11 @@ function updateDashboardUI() {
     const latest = cachedLogs[cachedLogs.length - 1];
     latestRawSensor = { ax: latest.ax, ay: latest.ay, az: latest.az };
 
-    // Tampilkan raw sensor di kotak kalibrasi Admin
     const rawPreview = document.getElementById('live-raw-xyz');
     if (rawPreview) {
         rawPreview.textContent = `Ax: ${latest.ax.toFixed(2)} | Ay: ${latest.ay.toFixed(2)} | Az: ${latest.az.toFixed(2)}`;
     }
 
-    // Hitung selisih Kartesian & Transformasi Koordinat Bola (r, theta, phi)
     const dx = latest.ax - cachedConfig.ox;
     const dy = latest.ay - cachedConfig.oy;
     const dz = latest.az - cachedConfig.oz;
@@ -264,7 +285,6 @@ function updateDashboardUI() {
     let phi = Math.atan2(dy, dx) * (180 / Math.PI);
     if (phi < 0) phi += 360;
 
-    // Update 8 Kartu Metrik
     setText('val-ax', dx.toFixed(2));
     setText('sub-ax', `Raw Ax: ${latest.ax.toFixed(2)} m/s²`);
 
@@ -285,13 +305,8 @@ function updateDashboardUI() {
     setText('val-press', `${latest.tekanan.toFixed(1)} hPa`);
     setText('sub-press', `Waspada <${cachedConfig.waspada_press} | Bahaya <${cachedConfig.bahaya_press}`);
 
-    // Update Banner Status Peringatan
     updateStatusBanner(latest.keterangan, deltaTheta, latest.humidity, latest.tekanan);
-
-    // Update Visualisasi 3D Tiang Sensor
     updateThreeJSPole(deltaTheta, phi, latest.keterangan);
-
-    // Update 4 Grafik & Tabel Riwayat
     renderAllCharts(cachedLogs);
     renderLogTable(cachedLogs);
 }
@@ -324,7 +339,6 @@ function updateStatusBanner(status, deltaTheta, soil, press) {
 // 4. KONTROL AKSI ADMIN (KALIBRASI, THRESHOLD, EMAIL, CLEAR LOG)
 // =========================================================================
 function bindAdminControls() {
-    // A. Tombol Set Titik Nol Otomatis (Ambil Raw XYZ Saat Ini)
     const btnSetZero = document.getElementById('btn-set-zero');
     if (btnSetZero) {
         btnSetZero.addEventListener('click', async () => {
@@ -350,7 +364,6 @@ function bindAdminControls() {
         });
     }
 
-    // B. Tombol Simpan Offset Manual
     const btnSaveOffset = document.getElementById('btn-save-offset');
     if (btnSaveOffset) {
         btnSaveOffset.addEventListener('click', async () => {
@@ -371,7 +384,6 @@ function bindAdminControls() {
         });
     }
 
-    // C. Tombol Reset Offset ke Default (0, 0, 9.81)
     const btnResetOffset = document.getElementById('btn-reset-offset');
     if (btnResetOffset) {
         btnResetOffset.addEventListener('click', async () => {
@@ -387,7 +399,6 @@ function bindAdminControls() {
         });
     }
 
-    // D. Tombol Simpan Ambang Batas (Threshold)
     const btnSaveTh = document.getElementById('btn-save-threshold');
     if (btnSaveTh) {
         btnSaveTh.addEventListener('click', async () => {
@@ -413,7 +424,6 @@ function bindAdminControls() {
         });
     }
 
-    // E. Dropdown & Tombol Kirim Laporan Email Manual
     const emailSelect = document.getElementById('email-target');
     const customInputWrap = document.getElementById('custom-email-wrapper');
     if (emailSelect && customInputWrap) {
@@ -455,7 +465,6 @@ function bindAdminControls() {
         });
     }
 
-    // F. Tombol Kosongkan Data IOT
     const btnClearLogs = document.getElementById('btn-clear-logs');
     if (btnClearLogs) {
         btnClearLogs.addEventListener('click', async () => {
@@ -504,7 +513,6 @@ function initThreeJS() {
     const gridHelper = new THREE.GridHelper(6, 12, 0x0ea5e9, 0x334155);
     scene.add(gridHelper);
 
-    // Grup Tiang Sensor dengan Pivot di Pangkal Tanah (y = 0)
     poleGroup = new THREE.Group();
     const poleGeo = new THREE.CylinderGeometry(0.14, 0.18, 2.8, 24);
     poleGeo.translate(0, 1.4, 0);
@@ -513,7 +521,6 @@ function initThreeJS() {
     poleMesh.name = 'poleMesh';
     poleGroup.add(poleMesh);
 
-    // Kepala Sensor Box di Puncak Tiang
     const boxGeo = new THREE.BoxGeometry(0.55, 0.38, 0.45);
     boxGeo.translate(0, 2.85, 0);
     const boxMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.3 });
@@ -540,7 +547,6 @@ function updateThreeJSPole(deltaThetaDeg, phiDeg, status) {
     const thetaRad = (deltaThetaDeg * Math.PI) / 180;
     const phiRad = (phiDeg * Math.PI) / 180;
 
-    // Proyeksi kemiringan bola ke sumbu X dan Z Three.js
     poleGroup.rotation.z = -thetaRad * Math.cos(phiRad);
     poleGroup.rotation.x = thetaRad * Math.sin(phiRad);
 
@@ -669,7 +675,6 @@ function renderAllCharts(logs) {
         return true;
     });
 
-    // Format label sumbu X: HH:MM untuk 1 Jam/1 Hari; DD/MM/YY hanya pada titik pertama hari tsb untuk 1 Minggu/Semua
     let lastDateTag = '';
     const labels = filtered.map(item => {
         const parts = item.timeline.split(' ');
@@ -689,30 +694,25 @@ function renderAllCharts(logs) {
         }
     });
 
-    const optsAccel = makeBaseChartOptions('m/s²');
-    const optsSoil  = makeBaseChartOptions('%');
-    const optsAir   = makeBaseChartOptions('°C / %');
-    const optsPress = makeBaseChartOptions('hPa');
-
-    charts.accel.options = optsAccel;
+    charts.accel.options = makeBaseChartOptions('m/s²');
     charts.accel.data.labels = labels;
     charts.accel.data.datasets[0].data = filtered.map(d => d.ax);
     charts.accel.data.datasets[1].data = filtered.map(d => d.ay);
     charts.accel.data.datasets[2].data = filtered.map(d => d.az);
     charts.accel.update();
 
-    charts.soil.options = optsSoil;
+    charts.soil.options = makeBaseChartOptions('%');
     charts.soil.data.labels = labels;
     charts.soil.data.datasets[0].data = filtered.map(d => d.humidity);
     charts.soil.update();
 
-    charts.air.options = optsAir;
+    charts.air.options = makeBaseChartOptions('°C / %');
     charts.air.data.labels = labels;
     charts.air.data.datasets[0].data = filtered.map(d => d.suhuUdara);
     charts.air.data.datasets[1].data = filtered.map(d => d.humidityUdara);
     charts.air.update();
 
-    charts.press.options = optsPress;
+    charts.press.options = makeBaseChartOptions('hPa');
     charts.press.data.labels = labels;
     charts.press.data.datasets[0].data = filtered.map(d => d.tekanan);
     charts.press.update();
