@@ -995,3 +995,43 @@ function setVal(id, val) {
   const el = document.getElementById(id);
   if (el) el.value = val;
 }
+
+async function requestDataSekarang() {
+  const btn = document.getElementById("btnRequestNow");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ Meminta ESP32 membaca sensor...";
+  }
+
+  try {
+    // Sesuaikan nama variabel kredensial admin dengan yang dipakai di admin.js kamu
+    const user = encodeURIComponent(currentAdminUser || sessionStorage.getItem("adminUser") || "");
+    const pass = encodeURIComponent(currentAdminPass || sessionStorage.getItem("adminPass") || "");
+
+    const res = await fetch(`${SCRIPT_URL}?action=requestNow&user=${user}&pass=${pass}`);
+    const json = await res.json();
+
+    if (json.status === "success") {
+      // Tunggu 4 detik agar ESP32 selesai membaca sensor & mengirim ke Sheet, lalu muat ulang tampilan
+      setTimeout(async () => {
+        await fetchDashboardData(); // Sesuaikan dengan nama fungsi refresh data di admin.js
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "🔄 Minta Data Terbaru Sekarang";
+        }
+      }, 4000);
+    } else {
+      alert(json.message || "Gagal mengirim perintah.");
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "🔄 Minta Data Terbaru Sekarang";
+      }
+    }
+  } catch (err) {
+    alert("Terjadi kesalahan koneksi ke server.");
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🔄 Minta Data Terbaru Sekarang";
+    }
+  }
+}
