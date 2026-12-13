@@ -185,6 +185,81 @@ body {
   margin-bottom: 2px;
 }
 
+/* ================= KARTU KONTROL TELEMETRI ADMIN ================= */
+.admin-sync-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-card);
+  flex-wrap: wrap;
+}
+
+.sync-badge {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(14, 165, 233, 0.15);
+  color: var(--accent-primary);
+  border: 1px solid rgba(14, 165, 233, 0.35);
+  margin-bottom: 5px;
+}
+
+.sync-info h4 {
+  margin: 0 0 2px 0;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.sync-info p {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.btn-sync-now {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border: none;
+  border-radius: 8px;
+  background-color: var(--accent-primary);
+  color: #ffffff;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease, transform 0.15s ease;
+}
+
+.btn-sync-now:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+  transform: translateY(-1px);
+}
+
+.btn-sync-now:disabled {
+  background-color: #475569;
+  color: #cbd5e1;
+  cursor: not-allowed;
+}
+
+.spin-icon {
+  animation: spin360 1s linear infinite;
+}
+
+@keyframes spin360 {
+  to { transform: rotate(360deg); }
+}
+
 /* ================= HALAMAN LOGIN ADMIN ================= */
 .login-wrapper {
   display: flex;
@@ -392,6 +467,7 @@ body {
 .table-responsive {
   width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 table {
@@ -433,142 +509,89 @@ tbody tr:hover {
   color: var(--text-secondary);
 }
 
-.admin-sync-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 20px;
-  margin-bottom: 20px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.92));
-  border: 1px solid rgba(56, 189, 248, 0.25);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
-  color: #f8fafc;
-  flex-wrap: wrap;
+/* ================= OPTIMASI RESPONSIF HP & TABLET ================= */
+@media (max-width: 900px) {
+  .metrics-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .charts-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
-.sync-badge {
-  display: inline-block;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: rgba(56, 189, 248, 0.16);
-  color: #38bdf8;
-  margin-bottom: 6px;
-}
-
-.sync-info h4 {
-  margin: 0 0 4px 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: #ffffff;
-}
-
-.sync-info p {
-  margin: 0;
-  font-size: 13px;
-  color: #94a3b8;
-}
-
-.btn-sync-now {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  padding: 11px 18px;
-  border: none;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #0284c7, #2563eb);
-  color: #ffffff;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.2s ease, opacity 0.2s ease;
-  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
-}
-
-.btn-sync-now:hover:not(:disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.5);
-}
-
-.btn-sync-now:disabled {
-  background: #334155;
-  color: #94a3b8;
-  box-shadow: none;
-  cursor: not-allowed;
-}
-
-.spin-icon {
-  animation: spin360 1s linear infinite;
-}
-
-@keyframes spin360 {
-  to { transform: rotate(360deg); }
-}
-
-/* ================= RESPONSIVE HP & TABLET ================= */
-/* ================= OPTIMASI TAMPILAN HP & TABLET ================= */
-@media (max-width: 768px) {
-  /* 1. Rapatkan padding utama agar area konten di HP lebih luas */
-  body, .container, main {
-    padding-left: 12px !important;
-    padding-right: 12px !important;
+@media (max-width: 600px) {
+  .navbar {
+    padding: 10px 14px;
   }
 
-  /* 2. Kartu Aksi & Header Admin menumpuk rapi dan tombol full-width */
-  .admin-sync-card, .header-actions, .top-bar {
-    flex-direction: column !important;
-    align-items: stretch !important;
-    text-align: left;
-  }
-
-  .btn-sync-now, .header-actions button, .header-actions a {
-    width: 100% !important;
-    justify-content: center;
-  }
-
-  /* 3. Kartu 6 Sensor: 2 kolom di HP agar angka tetap besar & terbaca */
-  .sensor-grid, .cards-grid, .stats-grid {
-    grid-template-columns: repeat(2, 1fr) !important;
-    gap: 10px !important;
-  }
-
-  /* 4. Form Ambang Batas 6 Parameter Admin: 1 kolom di HP agar input tidak sempit */
-  .threshold-grid, .config-grid {
-    grid-template-columns: 1fr !important;
-    gap: 12px !important;
-  }
-
-  /* 5. Batasi tinggi kanvas 3D di HP agar tidak menutupi seluruh layar saat scroll */
-  #canvas-container, .threejs-wrapper, canvas.webgl {
-    height: 280px !important;
-    max-height: 45vh !important;
-  }
-
-  /* 6. Bungkus tabel agar bisa digeser ke samping tanpa bikin halaman melebar */
-  .table-responsive, .table-wrapper {
+  .nav-actions {
     width: 100%;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
+    justify-content: space-between;
+  }
+
+  .container {
+    padding: 12px 12px 36px;
+    gap: 14px;
+  }
+
+  .admin-sync-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .btn-sync-now {
+    width: 100%;
+  }
+
+  .status-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px 14px;
+  }
+
+  .metrics-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+
+  .metric-card {
+    padding: 12px;
+  }
+
+  .metric-value {
+    font-size: 1.35rem;
+  }
+
+  .threejs-box {
+    height: 240px;
+  }
+
+  .filter-group {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .filter-group .form-control {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .chart-wrapper {
+    height: 230px;
   }
 
   table {
-    font-size: 12px !important;
-    white-space: nowrap;
+    font-size: 0.78rem;
   }
 
-  /* 7. Ukuran font judul & angka utama proporsional di layar kecil */
-  h1 { font-size: 1.35rem !important; }
-  h2 { font-size: 1.15rem !important; }
-  .sensor-value, .card-value { font-size: 1.4rem !important; }
+  th, td {
+    padding: 8px 10px;
+  }
 }
 
 @media (max-width: 380px) {
-  /* Untuk HP layar sangat kecil (360px), kartu sensor jadi 1 kolom penuh */
-  .sensor-grid, .cards-grid, .stats-grid {
-    grid-template-columns: 1fr !important;
+  .metrics-grid {
+    grid-template-columns: 1fr;
   }
 }
