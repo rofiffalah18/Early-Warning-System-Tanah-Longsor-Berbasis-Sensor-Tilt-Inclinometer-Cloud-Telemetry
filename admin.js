@@ -2,9 +2,9 @@
    NAMA FILE : admin.js
    FUNGSI    : Panel Admin EWS Tanah Longsor
                - Autentikasi Admin Tanpa Simpan Riwayat Login
-               - 6 Kartu Sensor (Tanpa Sumbu X,Y,Z) + 3D Realtime
+               - 6 Kartu Sensor + Deteksi Status Perangkat ESP32 Online / Offline
                - Kalibrasi Titik Nol, 6 Ambang Batas, Email CSV, & Hapus Log
-               - 4 Grafik Dual Y-Axis + Format Sumbu X Dinamis Anti-Numpuk
+               - 4 Grafik Dual Y-Axis + Smart Anchor Time Filter
                - Tabel Riwayat dengan Pagination 10 Baris/Halaman
    ========================================================================= */
 
@@ -245,7 +245,7 @@ function parseTimestamp(str) {
     return isNaN(d.getTime()) ? null : d;
   }
 
-  // 3. Format Date string bawaan JS (misal: "Sun Dec 13 2026 14:25:09 GMT+0700 ...")
+  // 3. Format Date string bawaan JS
   const dNative = new Date(s);
   return isNaN(dNative.getTime()) ? null : dNative;
 }
@@ -381,6 +381,18 @@ function updateStatusBanner(evalResult) {
   const icon = document.getElementById('banner-icon');
   if (!banner || !title || !desc) return;
 
+  // Cek apakah data terakhir dari ESP32 sudah tertinggal lebih dari 2 menit (120 detik)
+  const latest = cachedLogs[cachedLogs.length - 1];
+  const lastDt = latest ? parseTimestamp(latest.timeline) : null;
+  const diffSec = lastDt ? Math.floor((Date.now() - lastDt.getTime()) / 1000) : 0;
+  const isEspOffline = lastDt && diffSec > 120;
+
+  let offlineNotice = '';
+  if (isEspOffline) {
+    const mins = Math.floor(diffSec / 60);
+    offlineNotice = ` ⚠️ [PERANGKAT ESP32 OFFLINE: Data terakhir ${mins} menit lalu (${formatCleanDateTime(latest.timeline)})]`;
+  }
+
   banner.classList.remove('status-aman', 'status-waspada', 'status-bahaya');
   const st = evalResult.status;
   const reasonText = evalResult.reasons.length > 0 ? `Pemicu: ${evalResult.reasons.join(', ')}.` : '';
@@ -388,17 +400,22 @@ function updateStatusBanner(evalResult) {
   if (st === 'BAHAYA') {
     banner.classList.add('status-bahaya');
     if (icon) icon.textContent = '🚨';
-    title.textContent = 'STATUS: BAHAYA (POTENSI LONGSOR TINGGI)';
-    desc.textContent = `Peringatan Kritis! ${reasonText} Segera lakukan evakuasi.`;
+    title.textContent = `STATUS: BAHAYA (POTENSI LONGSOR TINGGI)${isEspOffline ? ' — ESP32 OFFLINE' : ''}`;
+    desc.textContent = `Peringatan Kritis! ${reasonText} Segera lakukan evakuasi.${offlineNotice}`;
   } else if (st === 'WASPADA') {
     banner.classList.add('status-waspada');
     if (icon) icon.textContent = '⚠️';
-    title.textContent = 'STATUS: WASPADA (SIAGA PERGERAKAN)';
-    desc.textContent = `Parameter melewati batas waspada. ${reasonText}`;
+    title.textContent = `STATUS: WASPADA (SIAGA PERGERAKAN)${isEspOffline ? ' — ESP32 OFFLINE' : ''}`;
+    desc.textContent = `Parameter melewati batas waspada. ${reasonText}${offlineNotice}`;
+  } else if (isEspOffline) {
+    banner.classList.add('status-waspada');
+    if (icon) icon.textContent = '📡';
+    title.textContent = 'STATUS: PERANGKAT ESP32 OFFLINE / TERPUTUS';
+    desc.textContent = `Tidak ada data baru yang diterima sejak ${formatCleanDateTime(latest.timeline)} (${Math.floor(diffSec / 60)} menit lalu). Periksa koneksi alat.`;
   } else {
     banner.classList.add('status-aman');
     if (icon) icon.textContent = '🛡️';
-    title.textContent = 'STATUS: AMAN (KONDISI LERENG STABIL)';
+    title.textContent = 'STATUS: AMAN (KONDISI LERENG STABIL — ESP32 ONLINE)';
     desc.textContent = `Seluruh parameter dalam batas normal (Δθ ${evalResult.deltaTheta.toFixed(2)}°).`;
   }
 }
