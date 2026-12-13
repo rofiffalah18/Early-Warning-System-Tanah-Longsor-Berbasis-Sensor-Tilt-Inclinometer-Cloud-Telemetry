@@ -1,0 +1,29 @@
+name: Deploy EWS to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v4
+
+      - name: Generate config.js dari Secret
+        run: |
+          echo "const SCRIPT_URL = '${{ secrets.SCRIPT_URL }}';" > config.js
+
+      - name: Upload artifact GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: '.'
+
+      - name: Deploy ke GitHub Pages
+        uses: actions/deploy-pages@v4
