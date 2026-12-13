@@ -232,7 +232,7 @@ function updateStatusBanner(evalResult) {
   const latest = cachedLogs[cachedLogs.length - 1];
   const lastDt = latest ? parseTimestamp(latest.timeline) : null;
   const diffSec = lastDt ? Math.floor((Date.now() - lastDt.getTime()) / 1000) : 0;
-  const isEspOffline = lastDt && diffSec > 120;
+  const isEspOffline = lastDt && diffSec > 600;
 
   let offlineNotice = '';
   if (isEspOffline) {
