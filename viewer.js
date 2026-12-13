@@ -2,7 +2,7 @@
    NAMA FILE : viewer.js
    FUNGSI    : Halaman Publik EWS Tanah Longsor
                - 6 Kartu Sensor (Tanpa Sumbu X,Y,Z)
-               - Deteksi Status Perangkat ESP32 Online / Offline Real-Time
+               - Deteksi Status Perangkat ESP32 Online / Offline Real-Time (10 Menit)
                - 3D Tiang Kemiringan Real-Time (Three.js)
                - 4 Grafik Dual Y-Axis + Smart Anchor Time Filter
                - Tabel Riwayat dengan Pagination 10 Baris/Halaman
@@ -228,7 +228,7 @@ function updateStatusBanner(evalResult) {
   const icon = document.getElementById('banner-icon');
   if (!banner || !title || !desc) return;
 
-  // Cek apakah data terakhir dari ESP32 sudah tertinggal lebih dari 2 menit (120 detik)
+  // Batas offline: 10 menit (600 detik), menyesuaikan auto-kirim ESP32 tiap 5 menit
   const latest = cachedLogs[cachedLogs.length - 1];
   const lastDt = latest ? parseTimestamp(latest.timeline) : null;
   const diffSec = lastDt ? Math.floor((Date.now() - lastDt.getTime()) / 1000) : 0;
