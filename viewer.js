@@ -1,574 +1,685 @@
-// =========================================================================
-// NAMA FILE : viewer.js
-// FUNGSI    : Logika Halaman Publik (3D Bola + 4 Grafik Terpisah + Time Filter)
-// =========================================================================
+/* =========================================================================
+   NAMA FILE : viewer.js
+   FUNGSI    : Halaman Publik EWS Tanah Longsor
+               - 6 Kartu Sensor (Tanpa Sumbu X,Y,Z)
+               - 3D Tiang Kemiringan Realtime
+               - 4 Grafik Dual Y-Axis + Format Sumbu X Dinamis Anti-Numpuk
+               - Tabel Riwayat dengan Pagination 10 Baris/Halaman
+   ========================================================================= */
 
-const SCRIPT_URL_VIEWER = (typeof ENV_CONFIG !== 'undefined' && ENV_CONFIG.GOOGLE_SCRIPT_URL) 
-    ? ENV_CONFIG.GOOGLE_SCRIPT_URL 
-    : "";
-const INTERVAL_VIEWER = (typeof ENV_CONFIG !== 'undefined' && ENV_CONFIG.REFRESH_INTERVAL) 
-    ? ENV_CONFIG.REFRESH_INTERVAL 
-    : 3000;
-
-let offsets = { x: 0, y: 0, z: 0 };
-let thresholds = {
-    warnTilt: 7.0,
-    dangerTilt: 15.0,
-    warnHumi: 70,
-    dangerHumi: 85,
-    warnPress: 1005,
-    dangerPress: 998
+let charts = {};
+let scene, camera, renderer, poleGroup;
+let cachedLogs = [];
+let cachedConfig = {
+  ox: 0, oy: 0, oz: 9.81,
+  waspada_theta: 5, bahaya_theta: 15,
+  waspada_soil: 70, bahaya_soil: 85,
+  waspada_press: 1005, bahaya_press: 998,
+  waspada_vib: 36, bahaya_vib: 300,
+  waspada_temp: 35, bahaya_temp: 42,
+  waspada_airhum: 88, bahaya_airhum: 95
 };
 
-let logHistory = [];
+let currentPage = 1;
+const ROWS_PER_PAGE = 10;
+const HARI_ID = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
-// KONVERSI KARTESIAN (dx, dy, dz) KE KOORDINAT BOLA (r, theta, phi)
-function cartesianToSpherical(dx, dy, dz) {
-    const r = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const rHoriz = Math.sqrt(dx * dx + dz * dz);
-    const thetaRad = (rHoriz === 0 && dy === 0) ? 0 : Math.atan2(dy, rHoriz);
-    const phiRad   = (dx === 0 && dz === 0) ? 0 : Math.atan2(dz, dx);
-    return {
-        r: r,
-        thetaRad: thetaRad,
-        thetaDeg: thetaRad * (180 / Math.PI),
-        phiRad: phiRad,
-        phiDeg: phiRad * (180 / Math.PI)
-    };
-}
+document.addEventListener('DOMContentLoaded', () => {
+  initTheme();
+  startRealtimeClock();
+  initThreeJS();
+  initCharts();
 
-function sanitizeSensorVal(val, maxAbs = 2000) {
-    const n = Number(val);
-    if (!Number.isFinite(n) || Math.abs(n) > maxAbs) return 0;
-    return n;
-}
+  const timeRangeSelect = document.getElementById('chart-time-range');
+  if (timeRangeSelect) {
+    timeRangeSelect.addEventListener('change', () => renderAllCharts(cachedLogs));
+  }
 
-// PARSING TIMESTAMP DARI SHEET (YYYY-MM-DD HH:mm:ss)
-function parseTimestampObj(ts) {
-    const str = String(ts || '').trim();
-    const m = str.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
-    if (m) {
-        return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] || 0));
-    }
-    const parsed = new Date(str);
-    return isNaN(parsed.getTime()) ? null : parsed;
-}
-
-// FILTER DATA SESUAI DROPDOWN RANGE WAKTU
-function getFilteredLogsByRange(logs, rangeMode) {
-    if (!logs || logs.length === 0) return [];
-    if (rangeMode === 'all') return logs;
-
-    // Gunakan timestamp data terbaru sebagai acuan waktu agar tetap tampil walau data lama
-    let latestMs = Date.now();
-    for (let i = logs.length - 1; i >= 0; i--) {
-        const d = parseTimestampObj(logs[i].timestamp);
-        if (d) { latestMs = d.getTime(); break; }
-    }
-
-    const durationMap = {
-        '1h': 1 * 3600 * 1000,
-        '1d': 24 * 3600 * 1000,
-        '1w': 7 * 24 * 3600 * 1000
-    };
-    const cutoffMs = latestMs - (durationMap[rangeMode] || 0);
-
-    return logs.filter(item => {
-        const d = parseTimestampObj(item.timestamp);
-        return d ? d.getTime() >= cutoffMs : true;
+  const btnPrev = document.getElementById('btn-prev-page');
+  const btnNext = document.getElementById('btn-next-page');
+  if (btnPrev) {
+    btnPrev.addEventListener('click', () => {
+      if (currentPage > 1) {
+        currentPage--;
+        renderLogTable(cachedLogs);
+      }
     });
-}
-
-// FORMAT LABEL SUMBU X SESUAI ATURAN:
-// - 1h / 1d -> "HH:MM" tanpa tanggal
-// - 1w / all -> "DD/MM/YY" hanya pada data PERTAMA di tanggal tersebut, data ke-2 dst kosong ""
-function buildXAxisLabels(filteredLogs, rangeMode) {
-    let lastShownDate = "";
-
-    return filteredLogs.map(item => {
-        const d = parseTimestampObj(item.timestamp);
-        if (!d) return String(item.timestamp || '');
-
-        const hh = String(d.getHours()).padStart(2, '0');
-        const mm = String(d.getMinutes()).padStart(2, '0');
-
-        if (rangeMode === '1h' || rangeMode === '1d') {
-            return `${hh}:${mm}`;
-        }
-
-        const dd = String(d.getDate()).padStart(2, '0');
-        const mo = String(d.getMonth() + 1).padStart(2, '0');
-        const yy = String(d.getFullYear()).slice(-2);
-        const dateStr = `${dd}/${mo}/${yy}`;
-
-        if (dateStr !== lastShownDate) {
-            lastShownDate = dateStr;
-            return dateStr;
-        }
-        return ""; // Data ke-2 s/d ke-N di hari yang sama dikosongkan label sumbu X-nya
+  }
+  if (btnNext) {
+    btnNext.addEventListener('click', () => {
+      const totalPages = Math.max(1, Math.ceil(cachedLogs.length / ROWS_PER_PAGE));
+      if (currentPage < totalPages) {
+        currentPage++;
+        renderLogTable(cachedLogs);
+      }
     });
-}
+  }
 
-function updateClock() {
-    const el = document.getElementById('jam-realtime');
-    if (el) el.innerText = new Date().toLocaleTimeString('id-ID');
-}
-updateClock();
-setInterval(updateClock, 1000);
-
-// VISUALISASI 3D TIANG SENSOR DENGAN KOORDINAT BOLA (r, theta, phi)
-const container3D = document.getElementById('threejs-container');
-container3D.style.position = 'relative';
-
-const hud3D = document.createElement('div');
-hud3D.style.cssText = `
-    position: absolute; top: 10px; left: 12px; z-index: 5;
-    font-family: monospace; font-size: 11px; line-height: 1.55;
-    padding: 6px 10px; border-radius: 6px;
-    background: rgba(15, 23, 42, 0.78); color: #f1f5f9;
-    pointer-events: none; backdrop-filter: blur(4px);
-`;
-hud3D.innerHTML = `
-    <div id="hud-ref-angle">⬜ Referensi Tegak (0,0,0) : θ = 0.00° | φ = 0.0°</div>
-    <div id="hud-actual-angle">🟦 Koordinat Bola : r = 0.00 | θ = 0.00° | φ = 0.0°</div>
-`;
-container3D.appendChild(hud3D);
-
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(45, (container3D.clientWidth || 400) / (container3D.clientHeight || 360), 0.1, 100);
-camera.position.set(3.2, 3.0, 4.2);
-camera.lookAt(0, 1.1, 0);
-
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setSize(container3D.clientWidth || 400, container3D.clientHeight || 360);
-container3D.appendChild(renderer.domElement);
-
-scene.add(new THREE.AmbientLight(0xffffff, 0.75));
-const dirLight = new THREE.DirectionalLight(0xffffff, 0.95);
-dirLight.position.set(5, 8, 5);
-scene.add(dirLight);
-
-let gridHelper = new THREE.GridHelper(5, 10, 0x0ea5e9, 0x1e293b);
-scene.add(gridHelper);
-scene.add(new THREE.AxesHelper(1.8));
-
-const refGhostGroup = new THREE.Group();
-scene.add(refGhostGroup);
-
-const ghostMat = new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.24, depthWrite: false });
-const ghostWireMat = new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.6 });
-
-const refPole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 2.0, 20), ghostMat);
-refPole.position.y = 1.0;
-refGhostGroup.add(refPole);
-
-const refBoxGeo = new THREE.BoxGeometry(0.65, 0.45, 0.4);
-const refBox = new THREE.Mesh(refBoxGeo, ghostMat);
-refBox.position.y = 2.1;
-refGhostGroup.add(refBox);
-
-const refBoxEdges = new THREE.LineSegments(new THREE.EdgesGeometry(refBoxGeo), ghostWireMat);
-refBoxEdges.position.y = 2.1;
-refGhostGroup.add(refBoxEdges);
-
-const centerRing = new THREE.Mesh(
-    new THREE.RingGeometry(0.22, 0.28, 32),
-    new THREE.MeshBasicMaterial({ color: 0x94a3b8, side: THREE.DoubleSide, transparent: true, opacity: 0.5 })
-);
-centerRing.rotation.x = -Math.PI / 2;
-centerRing.position.y = 0.01;
-scene.add(centerRing);
-
-const sensorPivot = new THREE.Group();
-scene.add(sensorPivot);
-
-const poleMesh = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.12, 0.15, 2.0, 24),
-    new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.6, roughness: 0.3 })
-);
-poleMesh.position.y = 1.0;
-sensorPivot.add(poleMesh);
-
-const boxMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.2, roughness: 0.4 });
-const boxMesh = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.45, 0.4), boxMat);
-boxMesh.position.y = 2.1;
-sensorPivot.add(boxMesh);
-
-const frontMesh = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.15, 0.1), new THREE.MeshStandardMaterial({ color: 0xef4444 }));
-frontMesh.position.set(0, 2.1, 0.22);
-sensorPivot.add(frontMesh);
-
-const floorDropDot = new THREE.Mesh(
-    new THREE.CircleGeometry(0.12, 24),
-    new THREE.MeshBasicMaterial({ color: 0xef4444, side: THREE.DoubleSide, transparent: true, opacity: 0.85 })
-);
-floorDropDot.rotation.x = -Math.PI / 2;
-floorDropDot.position.y = 0.015;
-scene.add(floorDropDot);
-
-// Target rotasi dari koordinat bola (theta, phi)
-let targetRotX = 0, targetRotZ = 0;
-
-function animate3D() {
-    requestAnimationFrame(animate3D);
-    sensorPivot.rotation.x += (targetRotX - sensorPivot.rotation.x) * 0.2;
-    sensorPivot.rotation.z += (targetRotZ - sensorPivot.rotation.z) * 0.2;
-
-    const tipPos = new THREE.Vector3(0, 2.3, 0);
-    tipPos.applyEuler(sensorPivot.rotation);
-    floorDropDot.position.x = tipPos.x;
-    floorDropDot.position.z = tipPos.z;
-
-    renderer.render(scene, camera);
-}
-animate3D();
-
-window.addEventListener('resize', () => {
-    if (!container3D || !container3D.clientWidth) return;
-    camera.aspect = container3D.clientWidth / container3D.clientHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(container3D.clientWidth, container3D.clientHeight);
+  fetchDashboardData();
+  setInterval(fetchDashboardData, 5000);
 });
 
-// INISIALISASI 4 GRAFIK TERPISAH (CHART.JS)
-function makeBaseChartOptions(yTitle) {
-    return {
-        responsive: true,
-        maintainAspectRatio: false,
-        interaction: { mode: 'index', intersect: false },
-        plugins: {
-            legend: { labels: { color: '#cbd5e1', boxWidth: 12, font: { size: 11 } } },
-            tooltip: {
-                callbacks: {
-                    title: (items) => {
-                        if (!items.length) return '';
-                        const idx = items[0].dataIndex;
-                        const rangeMode = document.getElementById('time-range-select')?.value || '1d';
-                        const filtered = getFilteredLogsByRange(logHistory, rangeMode);
-                        return filtered[idx] ? `Waktu: ${filtered[idx].timestamp}` : '';
-                    }
-                }
-            }
-        },
-        scales: {
-            x: {
-                ticks: {
-                    color: '#94a3b8',
-                    autoSkip: false,
-                    minRotation: 45,
-                    maxRotation: 45,
-                    padding: 6,
-                    font: { size: 10 }
-                },
-                grid: { color: '#1e293b' }
-            },
-            y: {
-                title: { display: true, text: yTitle, color: '#94a3b8', font: { size: 11 } },
-                ticks: { color: '#94a3b8', font: { size: 10 } },
-                grid: { color: '#1e293b' }
-            }
-        }
-    };
-}
+function initTheme() {
+  const savedTheme = localStorage.getItem('ews_theme') || 'dark';
+  document.documentElement.setAttribute('data-theme', savedTheme);
+  updateThemeButtonText(savedTheme);
 
-const chartXYZ = new Chart(document.getElementById('chartXYZ').getContext('2d'), {
-    type: 'line',
-    data: {
-        labels: [],
-        datasets: [
-            { label: 'ΔX (m/s²)', data: [], borderColor: '#38bdf8', tension: 0.25, borderWidth: 2, pointRadius: 2 },
-            { label: 'ΔY (m/s²)', data: [], borderColor: '#10b981', tension: 0.25, borderWidth: 2, pointRadius: 2 },
-            { label: 'ΔZ (m/s²)', data: [], borderColor: '#f59e0b', tension: 0.25, borderWidth: 2, pointRadius: 2 }
-        ]
-    },
-    options: makeBaseChartOptions('Akselerasi (m/s²)')
-});
-
-const chartTemp = new Chart(document.getElementById('chartTemp').getContext('2d'), {
-    type: 'line',
-    data: {
-        labels: [],
-        datasets: [
-            { label: 'Suhu Udara (°C)', data: [], borderColor: '#ef4444', backgroundColor: 'rgba(239,68,68,0.12)', fill: true, tension: 0.25, borderWidth: 2, pointRadius: 2 }
-        ]
-    },
-    options: makeBaseChartOptions('Suhu (°C)')
-});
-
-const chartHumi = new Chart(document.getElementById('chartHumi').getContext('2d'), {
-    type: 'line',
-    data: {
-        labels: [],
-        datasets: [
-            { label: 'Humidity Tanah (%)', data: [], borderColor: '#f59e0b', tension: 0.25, borderWidth: 2, pointRadius: 2 },
-            { label: 'Humidity Udara (%)', data: [], borderColor: '#06b6d4', tension: 0.25, borderWidth: 2, pointRadius: 2 }
-        ]
-    },
-    options: makeBaseChartOptions('Kelembapan (%)')
-});
-
-const chartPress = new Chart(document.getElementById('chartPress').getContext('2d'), {
-    type: 'line',
-    data: {
-        labels: [],
-        datasets: [
-            { label: 'Tekanan Udara (hPa)', data: [], borderColor: '#a855f7', backgroundColor: 'rgba(168,85,247,0.12)', fill: true, tension: 0.25, borderWidth: 2, pointRadius: 2 }
-        ]
-    },
-    options: makeBaseChartOptions('Tekanan (hPa)')
-});
-
-const allCharts = [chartXYZ, chartTemp, chartHumi, chartPress];
-
-function renderAllCharts() {
-    const rangeMode = document.getElementById('time-range-select')?.value || '1d';
-    const filtered = getFilteredLogsByRange(logHistory, rangeMode);
-    const xLabels = buildXAxisLabels(filtered, rangeMode);
-
-    chartXYZ.data.labels = xLabels;
-    chartXYZ.data.datasets[0].data = filtered.map(d => (sanitizeSensorVal(d.x, 100) - offsets.x).toFixed(2));
-    chartXYZ.data.datasets[1].data = filtered.map(d => (sanitizeSensorVal(d.y, 100) - offsets.y).toFixed(2));
-    chartXYZ.data.datasets[2].data = filtered.map(d => (sanitizeSensorVal(d.z, 100) - offsets.z).toFixed(2));
-
-    chartTemp.data.labels = xLabels;
-    chartTemp.data.datasets[0].data = filtered.map(d => sanitizeSensorVal(d.airTemp, 100).toFixed(1));
-
-    chartHumi.data.labels = xLabels;
-    chartHumi.data.datasets[0].data = filtered.map(d => sanitizeSensorVal(d.humi, 100));
-    chartHumi.data.datasets[1].data = filtered.map(d => sanitizeSensorVal(d.airHumi, 100));
-
-    chartPress.data.labels = xLabels;
-    chartPress.data.datasets[0].data = filtered.map(d => sanitizeSensorVal(d.pressure, 1200).toFixed(1));
-
-    allCharts.forEach(c => c.update('none'));
-}
-
-const rangeSelectEl = document.getElementById('time-range-select');
-if (rangeSelectEl) {
-    rangeSelectEl.addEventListener('change', renderAllCharts);
-}
-
-// TOGGLE TEMA
-const btnTheme = document.getElementById('btn-theme-toggle');
-
-function applyTheme(theme) {
-    const isLight = theme === 'light';
-    if (isLight) {
-        document.documentElement.setAttribute('data-theme', 'light');
-        if (btnTheme) btnTheme.innerText = '🌙 Mode Gelap';
-    } else {
-        document.documentElement.removeAttribute('data-theme');
-        if (btnTheme) btnTheme.innerText = '☀️ Mode Terang';
-    }
-
-    const textColor = isLight ? '#334155' : '#cbd5e1';
-    const gridColor = isLight ? '#cbd5e1' : '#1e293b';
-    allCharts.forEach(ch => {
-        ch.options.plugins.legend.labels.color = textColor;
-        ch.options.scales.x.ticks.color = textColor;
-        ch.options.scales.x.grid.color = gridColor;
-        ch.options.scales.y.ticks.color = textColor;
-        ch.options.scales.y.title.color = textColor;
-        ch.options.scales.y.grid.color = gridColor;
-        ch.update('none');
-    });
-
-    scene.remove(gridHelper);
-    gridHelper = new THREE.GridHelper(5, 10, 0x0ea5e9, isLight ? 0x94a3b8 : 0x1e293b);
-    scene.add(gridHelper);
-
-    localStorage.setItem('ews_theme', theme);
-}
-
-applyTheme(localStorage.getItem('ews_theme') || 'dark');
-if (btnTheme) {
+  const btnTheme = document.getElementById('btn-theme-toggle');
+  if (btnTheme) {
     btnTheme.addEventListener('click', () => {
-        const current = document.documentElement.getAttribute('data-theme');
-        applyTheme(current === 'light' ? 'dark' : 'light');
+      const current = document.documentElement.getAttribute('data-theme');
+      const next = current === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', next);
+      localStorage.setItem('ews_theme', next);
+      updateThemeButtonText(next);
+      renderAllCharts(cachedLogs);
     });
+  }
 }
 
-function updateThresholdLabels() {
-    document.getElementById('disp-dt').innerText = thresholds.dangerTilt;
-    document.getElementById('disp-dh').innerText = thresholds.dangerHumi;
-    document.getElementById('disp-wp').innerText = thresholds.warnPress;
-    document.getElementById('disp-dp').innerText = thresholds.dangerPress;
+function updateThemeButtonText(theme) {
+  const btn = document.getElementById('btn-theme-toggle');
+  if (!btn) return;
+  btn.textContent = theme === 'dark' ? '☀️ Mode Terang' : '🌙 Mode Gelap';
 }
 
-function evaluateDisasterStatus(thetaDeg, humi, pressure) {
-    const banner = document.getElementById('disaster-banner');
-    const title = document.getElementById('status-title');
-    const desc = document.getElementById('status-desc');
-    const absTheta = Math.abs(thetaDeg);
+function startRealtimeClock() {
+  const clockEl = document.getElementById('jam-realtime');
+  if (!clockEl) return;
+  const tick = () => {
+    clockEl.textContent = new Date().toLocaleTimeString('id-ID', { hour12: false });
+  };
+  tick();
+  setInterval(tick, 1000);
+}
 
-    banner.classList.remove('status-aman', 'status-waspada', 'status-bahaya');
+async function fetchDashboardData() {
+  try {
+    const res = await fetch(`${SCRIPT_URL}?action=getData`);
+    const data = await res.json();
+    if (data.status !== 'success') return;
 
-    let triggers = [];
-    if (absTheta >= thresholds.dangerTilt) triggers.push(`Sudut Bola θ ${absTheta.toFixed(2)}° (≥${thresholds.dangerTilt}°)`);
-    if (humi >= thresholds.dangerHumi) triggers.push(`Humidity Tanah ${humi}% (≥${thresholds.dangerHumi}%)`);
-    if (pressure > 0 && pressure <= thresholds.dangerPress) triggers.push(`Tekanan Rendah ${pressure.toFixed(1)} hPa (≤${thresholds.dangerPress} hPa)`);
+    cachedConfig = data.config || cachedConfig;
+    cachedLogs = Array.isArray(data.logs) ? data.logs : [];
+    updateDashboardUI();
+  } catch (err) {
+    console.error('Gagal mengambil data telemetri:', err);
+  }
+}
 
-    if (triggers.length > 0) {
-        banner.classList.add('status-bahaya');
-        title.innerText = 'STATUS: BAHAYA (EVAKUASI SEGERA!)';
-        desc.innerText = `Peringatan kritis terdeteksi pada: ${triggers.join(' | ')}.`;
-        boxMat.color.setHex(0xef4444);
-        return 'BAHAYA';
-    }
+function parseTimestamp(str) {
+  if (!str) return null;
+  if (str instanceof Date) return isNaN(str.getTime()) ? null : str;
 
-    let warnTriggers = [];
-    if (absTheta >= thresholds.warnTilt) warnTriggers.push(`Sudut Bola θ ${absTheta.toFixed(2)}°`);
-    if (humi >= thresholds.warnHumi) warnTriggers.push(`Humidity Tanah ${humi}%`);
-    if (pressure > 0 && pressure <= thresholds.warnPress) warnTriggers.push(`Tekanan ${pressure.toFixed(1)} hPa`);
+  const s = String(str).trim();
 
-    if (warnTriggers.length > 0) {
-        banner.classList.add('status-waspada');
-        title.innerText = 'STATUS: WASPADA (SIAGA PERGERAKAN)';
-        desc.innerText = `Parameter mendekati batas kritis: ${warnTriggers.join(' | ')}.`;
-        boxMat.color.setHex(0xf59e0b);
-        return 'WASPADA';
-    }
+  // 1. Format ISO: YYYY-MM-DD HH:mm:ss
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+    const d = new Date(s.replace(' ', 'T'));
+    return isNaN(d.getTime()) ? null : d;
+  }
 
-    banner.classList.add('status-aman');
-    title.innerText = 'STATUS: AMAN (NORMAL)';
-    desc.innerText = 'Kondisi lereng stabil. Seluruh parameter berada di bawah ambang batas Waspada.';
-    boxMat.color.setHex(0x0ea5e9);
-    return 'AMAN';
+  // 2. Format Indonesia / Sheets: DD/MM/YYYY HH:mm:ss
+  const dmyMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[\s,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (dmyMatch) {
+    const day = parseInt(dmyMatch[1], 10);
+    const month = parseInt(dmyMatch[2], 10) - 1;
+    const year = parseInt(dmyMatch[3], 10);
+    const hour = parseInt(dmyMatch[4] || '0', 10);
+    const min = parseInt(dmyMatch[5] || '0', 10);
+    const sec = parseInt(dmyMatch[6] || '0', 10);
+    const d = new Date(year, month, day, hour, min, sec);
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  // 3. Format Date string bawaan JS (misal: "Sun Dec 13 2026 14:25:09 GMT+0700 ...")
+  const dNative = new Date(s);
+  return isNaN(dNative.getTime()) ? null : dNative;
+}
+
+function formatCleanDateTime(str) {
+  const dt = parseTimestamp(str);
+  if (!dt) return String(str || '-');
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
+}
+
+function calcDeltaTheta(ax, ay, az, cfg) {
+  const rCal = Math.sqrt(cfg.ox ** 2 + cfg.oy ** 2 + cfg.oz ** 2) || 9.81;
+  const rCur = Math.sqrt(ax ** 2 + ay ** 2 + az ** 2) || 9.81;
+  const theta0 = Math.acos(Math.min(1, Math.max(-1, cfg.oz / rCal))) * (180 / Math.PI);
+  const theta1 = Math.acos(Math.min(1, Math.max(-1, az / rCur))) * (180 / Math.PI);
+  return Math.abs(theta1 - theta0);
+}
+
+function evaluateStatusJS(row, cfg) {
+  const deltaTheta = calcDeltaTheta(row.ax, row.ay, row.az, cfg);
+  const vibCpm = Number(row.getaran) || 0;
+  const triggersBahaya = [];
+  const triggersWaspada = [];
+
+  if (deltaTheta >= cfg.bahaya_theta) triggersBahaya.push(`Kemiringan ${deltaTheta.toFixed(2)}°`);
+  else if (deltaTheta >= cfg.waspada_theta) triggersWaspada.push(`Kemiringan ${deltaTheta.toFixed(2)}°`);
+
+  if (row.humidity >= cfg.bahaya_soil) triggersBahaya.push(`Kelembapan Tanah ${row.humidity}%`);
+  else if (row.humidity >= cfg.waspada_soil) triggersWaspada.push(`Kelembapan Tanah ${row.humidity}%`);
+
+  if (vibCpm >= cfg.bahaya_vib) triggersBahaya.push(`Getaran ${vibCpm} CPM`);
+  else if (vibCpm >= cfg.waspada_vib) triggersWaspada.push(`Getaran ${vibCpm} CPM`);
+
+  if (row.tekanan <= cfg.bahaya_press) triggersBahaya.push(`Tekanan ${row.tekanan.toFixed(1)} hPa`);
+  else if (row.tekanan <= cfg.waspada_press) triggersWaspada.push(`Tekanan ${row.tekanan.toFixed(1)} hPa`);
+
+  if (row.suhuUdara >= cfg.bahaya_temp) triggersBahaya.push(`Suhu ${row.suhuUdara.toFixed(1)}°C`);
+  else if (row.suhuUdara >= cfg.waspada_temp) triggersWaspada.push(`Suhu ${row.suhuUdara.toFixed(1)}°C`);
+
+  if (row.humidityUdara >= cfg.bahaya_airhum) triggersBahaya.push(`Kelembapan Udara ${row.humidityUdara}%`);
+  else if (row.humidityUdara >= cfg.waspada_airhum) triggersWaspada.push(`Kelembapan Udara ${row.humidityUdara}%`);
+
+  if (triggersBahaya.length > 0) return { status: 'BAHAYA', deltaTheta, reasons: triggersBahaya };
+  if (triggersWaspada.length > 0) return { status: 'WASPADA', deltaTheta, reasons: triggersWaspada };
+  return { status: 'AMAN', deltaTheta, reasons: [] };
 }
 
 function updateDashboardUI() {
-    if (logHistory.length === 0) {
-        document.getElementById('table-log-body').innerHTML = '';
-        return;
-    }
+  if (cachedLogs.length === 0) return;
 
-    const latest   = logHistory[logHistory.length - 1];
-    const ax       = sanitizeSensorVal(latest.x, 100);
-    const ay       = sanitizeSensorVal(latest.y, 100);
-    const az       = sanitizeSensorVal(latest.z, 100);
-    const humi     = sanitizeSensorVal(latest.humi, 100);
-    const airTemp  = sanitizeSensorVal(latest.airTemp, 100);
-    const airHumi  = sanitizeSensorVal(latest.airHumi, 100);
-    const pressure = sanitizeSensorVal(latest.pressure, 1200);
+  const latest = cachedLogs[cachedLogs.length - 1];
+  const evalLatest = evaluateStatusJS(latest, cachedConfig);
+  const deltaTheta = evalLatest.deltaTheta;
 
-    const dx = ax - offsets.x;
-    const dy = ay - offsets.y;
-    const dz = az - offsets.z;
+  const dx = latest.ax - cachedConfig.ox;
+  const dy = latest.ay - cachedConfig.oy;
+  let phi = Math.atan2(dy, dx) * (180 / Math.PI);
+  if (phi < 0) phi += 360;
 
-    // Transformasi Kartesian -> Bola (r, theta, phi) untuk 3D Three.js
-    const sph = cartesianToSpherical(dx, dy, dz);
+  const vibCpm = Number(latest.getaran) || 0;
+  const vibHz = (vibCpm / 60.0).toFixed(2);
 
-    document.getElementById('val-x').innerText = `${dx.toFixed(2)}`;
-    document.getElementById('raw-x').innerText = `${ax.toFixed(2)}`;
-    document.getElementById('val-y').innerText = `${dy.toFixed(2)}`;
-    document.getElementById('raw-y').innerText = `${ay.toFixed(2)}`;
-    document.getElementById('val-z').innerText = `${dz.toFixed(2)}`;
-    document.getElementById('raw-z').innerText = `${az.toFixed(2)}`;
-    document.getElementById('val-theta').innerText = `${sph.thetaDeg.toFixed(2)}°`;
-    document.getElementById('val-phi').innerText = `${sph.phiDeg.toFixed(1)}°`;
-    document.getElementById('val-humi').innerText = `${humi.toFixed(0)}%`;
-    document.getElementById('val-air-temp').innerText = `${airTemp.toFixed(1)} °C`;
-    document.getElementById('val-air-humi').innerText = `${airHumi.toFixed(0)}%`;
-    document.getElementById('val-pressure').innerText = `${pressure.toFixed(1)} hPa`;
+  setText('val-theta', `${deltaTheta.toFixed(2)}°`);
+  setText('sub-theta', `Azimut φ: ${phi.toFixed(1)}° | Bahaya ≥${cachedConfig.bahaya_theta}°`);
 
-    // Proyeksikan sudut elevasi bola (theta) ke arah azimut (phi) pada objek 3D
-    targetRotX = sph.thetaRad * Math.sin(sph.phiRad);
-    targetRotZ = -sph.thetaRad * Math.cos(sph.phiRad);
+  setText('val-soil', `${latest.humidity}%`);
+  setText('sub-soil', `Waspada ≥${cachedConfig.waspada_soil}% | Bahaya ≥${cachedConfig.bahaya_soil}%`);
 
-    const hudActual = document.getElementById('hud-actual-angle');
-    if (hudActual) {
-        hudActual.innerText = `🟦 Koordinat Bola : r = ${sph.r.toFixed(2)} | θ = ${sph.thetaDeg.toFixed(2)}° | φ = ${sph.phiDeg.toFixed(1)}°`;
-    }
+  setText('val-vib', `${vibCpm} CPM`);
+  setText('sub-vib', vibCpm > 0 ? `⚠️ ${vibHz} Hz | Bahaya ≥${cachedConfig.bahaya_vib} CPM` : '0.00 Hz (Kondisi Stabil)');
 
-    evaluateDisasterStatus(sph.thetaDeg, humi, pressure);
-    renderAllCharts();
+  setText('val-temp', `${latest.suhuUdara.toFixed(1)} °C`);
+  setText('sub-temp', `Waspada ≥${cachedConfig.waspada_temp}°C | Bahaya ≥${cachedConfig.bahaya_temp}°C`);
 
-    const tbody = document.getElementById('table-log-body');
-    tbody.innerHTML = [...logHistory].slice(-50).reverse().map(row => {
-        const rAx    = sanitizeSensorVal(row.x, 100);
-        const rAy    = sanitizeSensorVal(row.y, 100);
-        const rAz    = sanitizeSensorVal(row.z, 100);
-        const rHumi  = sanitizeSensorVal(row.humi, 100);
-        const rTemp  = sanitizeSensorVal(row.airTemp, 100);
-        const rAHumi = sanitizeSensorVal(row.airHumi, 100);
-        const rPress = sanitizeSensorVal(row.pressure, 1200);
-        const rSph   = cartesianToSpherical(rAx - offsets.x, rAy - offsets.y, rAz - offsets.z);
+  setText('val-air-humi', `${latest.humidityUdara}%`);
+  setText('sub-air-humi', `Waspada ≥${cachedConfig.waspada_airhum}% | Bahaya ≥${cachedConfig.bahaya_airhum}%`);
 
-        let st = 'AMAN';
-        if (Math.abs(rSph.thetaDeg) >= thresholds.dangerTilt || rHumi >= thresholds.dangerHumi || (rPress > 0 && rPress <= thresholds.dangerPress)) st = 'BAHAYA';
-        else if (Math.abs(rSph.thetaDeg) >= thresholds.warnTilt || rHumi >= thresholds.warnHumi || (rPress > 0 && rPress <= thresholds.warnPress)) st = 'WASPADA';
+  setText('val-press', `${latest.tekanan.toFixed(1)} hPa`);
+  setText('sub-press', `Waspada ≤${cachedConfig.waspada_press} | Bahaya ≤${cachedConfig.bahaya_press}`);
 
-        return `
-        <tr>
-            <td>${row.timestamp}</td>
-            <td>${rAx.toFixed(2)}</td>
-            <td>${rAy.toFixed(2)}</td>
-            <td>${rAz.toFixed(2)}</td>
-            <td>${rHumi}%</td>
-            <td>${rTemp.toFixed(1)} °C</td>
-            <td>${rAHumi.toFixed(0)}%</td>
-            <td>${rPress.toFixed(1)} hPa</td>
-            <td><b>${st}</b> (θ: ${rSph.thetaDeg.toFixed(2)}°)</td>
-            <td>${row.statusESP || 'ONLINE'}</td>
-            <td>${row.statusData || 'VALID'}</td>
-        </tr>`;
-    }).join('');
+  updateStatusBanner(evalLatest);
+  updateThreeJSPole(deltaTheta, phi, evalLatest.status);
+  renderAllCharts(cachedLogs);
+  renderLogTable(cachedLogs);
 }
 
-async function fetchTelemetry() {
-    const syncBadge = document.getElementById('sync-status');
-    if (!SCRIPT_URL_VIEWER || SCRIPT_URL_VIEWER.includes("MASUKKAN_ID")) {
-        if (syncBadge) syncBadge.innerText = 'URL config.js Kosong';
-        return;
-    }
+function updateStatusBanner(evalResult) {
+  const banner = document.getElementById('status-banner');
+  const title = document.getElementById('banner-title');
+  const desc = document.getElementById('banner-desc');
+  const icon = document.getElementById('banner-icon');
+  if (!banner || !title || !desc) return;
 
-    try {
-        const res = await fetch(`${SCRIPT_URL_VIEWER}?action=read`);
-        const data = await res.json();
-        
-        if (syncBadge) syncBadge.innerText = 'Live Spreadsheet';
-        
-        if (data.config) {
-            offsets = {
-                x: Number(data.config.ox) || 0,
-                y: Number(data.config.oy) || 0,
-                z: Number(data.config.oz) || 0
-            };
-            thresholds = {
-                warnTilt: data.config.wt, dangerTilt: data.config.dt,
-                warnHumi: data.config.wh, dangerHumi: data.config.dh,
-                warnPress: data.config.wp ?? 1005, dangerPress: data.config.dp ?? 998
-            };
-            updateThresholdLabels();
+  banner.classList.remove('status-aman', 'status-waspada', 'status-bahaya');
+  const st = evalResult.status;
+  const reasonText = evalResult.reasons.length > 0 ? `Pemicu: ${evalResult.reasons.join(', ')}.` : '';
+
+  if (st === 'BAHAYA') {
+    banner.classList.add('status-bahaya');
+    if (icon) icon.textContent = '🚨';
+    title.textContent = 'STATUS: BAHAYA (POTENSI LONGSOR TINGGI)';
+    desc.textContent = `Peringatan Kritis! ${reasonText} Segera lakukan evakuasi.`;
+  } else if (st === 'WASPADA') {
+    banner.classList.add('status-waspada');
+    if (icon) icon.textContent = '⚠️';
+    title.textContent = 'STATUS: WASPADA (SIAGA PERGERAKAN)';
+    desc.textContent = `Parameter melewati batas waspada. ${reasonText}`;
+  } else {
+    banner.classList.add('status-aman');
+    if (icon) icon.textContent = '🛡️';
+    title.textContent = 'STATUS: AMAN (KONDISI LERENG STABIL)';
+    desc.textContent = `Seluruh parameter dalam batas normal (Δθ ${evalResult.deltaTheta.toFixed(2)}°).`;
+  }
+}
+
+/* ================= THREE.JS 3D TIANG ================= */
+function initThreeJS() {
+  const container = document.getElementById('threejs-container');
+  if (!container || typeof THREE === 'undefined') return;
+
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
+  camera.position.set(0, 3.2, 6.2);
+  camera.lookAt(0, 1.4, 0);
+
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setSize(container.clientWidth, container.clientHeight);
+  renderer.setPixelRatio(window.devicePixelRatio);
+  container.innerHTML = '';
+  container.appendChild(renderer.domElement);
+
+  scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+  const dirLight = new THREE.DirectionalLight(0xffffff, 0.85);
+  dirLight.position.set(5, 10, 7);
+  scene.add(dirLight);
+  scene.add(new THREE.GridHelper(6, 12, 0x0ea5e9, 0x334155));
+
+  poleGroup = new THREE.Group();
+  const poleGeo = new THREE.CylinderGeometry(0.14, 0.18, 2.8, 24);
+  poleGeo.translate(0, 1.4, 0);
+  const poleMesh = new THREE.Mesh(poleGeo, new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.35 }));
+  poleMesh.name = 'poleMesh';
+  poleGroup.add(poleMesh);
+
+  const boxGeo = new THREE.BoxGeometry(0.55, 0.38, 0.45);
+  boxGeo.translate(0, 2.85, 0);
+  poleGroup.add(new THREE.Mesh(boxGeo, new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.3 })));
+  scene.add(poleGroup);
+
+  window.addEventListener('resize', () => {
+    if (!container || !renderer || !camera) return;
+    camera.aspect = container.clientWidth / container.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(container.clientWidth, container.clientHeight);
+  });
+
+  const animate = () => {
+    requestAnimationFrame(animate);
+    renderer.render(scene, camera);
+  };
+  animate();
+}
+
+function updateThreeJSPole(deltaThetaDeg, phiDeg, status) {
+  if (!poleGroup) return;
+  const thetaRad = (deltaThetaDeg * Math.PI) / 180;
+  const phiRad = (phiDeg * Math.PI) / 180;
+  poleGroup.rotation.z = -thetaRad * Math.cos(phiRad);
+  poleGroup.rotation.x = thetaRad * Math.sin(phiRad);
+
+  const poleMesh = poleGroup.getObjectByName('poleMesh');
+  if (poleMesh) {
+    if (status === 'BAHAYA') poleMesh.material.color.setHex(0xef4444);
+    else if (status === 'WASPADA') poleMesh.material.color.setHex(0xf59e0b);
+    else poleMesh.material.color.setHex(0x10b981);
+  }
+}
+
+/* ================= KONFIGURASI GRAFIK DUAL Y-AXIS & X-AXIS CERDAS ================= */
+function buildChartOptions(leftAxisTitle, rightAxisTitle = null, xAxisTitle = 'Waktu', fullTimestamps = []) {
+  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  const textColor = isLight ? '#475569' : '#94a3b8';
+  const gridColor = isLight ? '#e2e8f0' : '#1e293b';
+
+  const scales = {
+    x: {
+      title: {
+        display: true,
+        text: xAxisTitle,
+        color: textColor,
+        font: { size: 11, weight: '600' }
+      },
+      ticks: {
+        color: textColor,
+        autoSkip: false,
+        maxRotation: 45,
+        minRotation: 45,
+        padding: 4,
+        font: { size: 10 }
+      },
+      grid: { color: gridColor }
+    },
+    yLeft: {
+      type: 'linear',
+      position: 'left',
+      title: {
+        display: true,
+        text: leftAxisTitle,
+        color: textColor,
+        font: { size: 11, weight: '600' }
+      },
+      ticks: { color: textColor, font: { size: 10 } },
+      grid: { color: gridColor }
+    }
+  };
+
+  if (rightAxisTitle) {
+    scales.yRight = {
+      type: 'linear',
+      position: 'right',
+      title: {
+        display: true,
+        text: rightAxisTitle,
+        color: textColor,
+        font: { size: 11, weight: '600' }
+      },
+      ticks: { color: textColor, font: { size: 10 } },
+      grid: { drawOnChartArea: false }
+    };
+  }
+
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: {
+      legend: {
+        labels: { color: textColor, font: { size: 11 }, usePointStyle: true }
+      },
+      tooltip: {
+        callbacks: {
+          title: (items) => {
+            const idx = items[0]?.dataIndex ?? 0;
+            return fullTimestamps[idx] ? `Waktu: ${fullTimestamps[idx]}` : items[0]?.label;
+          }
         }
-
-        logHistory = data.logs || [];
-        updateDashboardUI();
-    } catch (error) {
-        if (syncBadge) syncBadge.innerText = 'Gagal Sync Cloud';
-    }
+      }
+    },
+    scales
+  };
 }
 
-updateThresholdLabels();
-fetchTelemetry();
-setInterval(fetchTelemetry, INTERVAL_VIEWER);
-
-const btnCsv = document.getElementById('btn-download-csv');
-if (btnCsv) {
-    btnCsv.addEventListener('click', () => {
-        if (logHistory.length === 0) return alert('Belum ada data untuk diunduh.');
-        let csv = 'Timeline,Ax,Ay,Az,DeltaX,DeltaY,DeltaZ,Sudut_Bola_Theta,Sudut_Azimut_Phi,Humidity_Tanah,Suhu_Udara,Humidity_Udara,Tekanan_hPa,Keterangan,Status_ESP,Status_Data\n';
-        logHistory.forEach(r => {
-            const dx = (Number(r.x)||0) - offsets.x;
-            const dy = (Number(r.y)||0) - offsets.y;
-            const dz = (Number(r.z)||0) - offsets.z;
-            const sph = cartesianToSpherical(dx, dy, dz);
-            csv += `${r.timestamp},${r.x},${r.y},${r.z},${dx.toFixed(2)},${dy.toFixed(2)},${dz.toFixed(2)},${sph.thetaDeg.toFixed(2)},${sph.phiDeg.toFixed(1)},${r.humi},${r.airTemp},${r.airHumi},${r.pressure},${r.keterangan || 'AMAN'},${r.statusESP || 'ONLINE'},${r.statusData || 'VALID'}\n`;
-        });
-        const blob = new Blob([csv], { type: 'text/csv' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `EWS_Longsor_Public_${new Date().toISOString().slice(0,10)}.csv`;
-        a.click();
+function initCharts() {
+  const ctxTilt = document.getElementById('chart-tilt');
+  if (ctxTilt) {
+    charts.tilt = new Chart(ctxTilt, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: 'Sudut Kemiringan Δθ (°)',
+            data: [],
+            yAxisID: 'yLeft',
+            borderColor: '#38bdf8',
+            backgroundColor: 'rgba(56, 189, 248, 0.16)',
+            fill: true,
+            tension: 0.25,
+            pointRadius: 3
+          }
+        ]
+      },
+      options: buildChartOptions('Kemiringan (°)')
     });
+  }
+
+  const ctxClimate = document.getElementById('chart-climate');
+  if (ctxClimate) {
+    charts.climate = new Chart(ctxClimate, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: 'Suhu Udara (°C)',
+            data: [],
+            yAxisID: 'yLeft',
+            borderColor: '#ef4444',
+            backgroundColor: 'rgba(239, 68, 68, 0.12)',
+            tension: 0.25,
+            pointRadius: 2.5
+          },
+          {
+            label: 'Kelembapan Udara (%)',
+            data: [],
+            yAxisID: 'yRight',
+            borderColor: '#06b6d4',
+            tension: 0.25,
+            pointRadius: 2.5
+          },
+          {
+            label: 'Kelembapan Tanah (%)',
+            data: [],
+            yAxisID: 'yRight',
+            borderColor: '#a855f7',
+            borderDash: [4, 3],
+            tension: 0.25,
+            pointRadius: 2.5
+          }
+        ]
+      },
+      options: buildChartOptions('Suhu (°C)', 'Kelembapan (%)')
+    });
+  }
+
+  const ctxPress = document.getElementById('chart-pressure');
+  if (ctxPress) {
+    charts.press = new Chart(ctxPress, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: 'Tekanan Udara (hPa)',
+            data: [],
+            yAxisID: 'yLeft',
+            borderColor: '#eab308',
+            backgroundColor: 'rgba(234, 179, 8, 0.14)',
+            fill: true,
+            tension: 0.25,
+            pointRadius: 2.5
+          }
+        ]
+      },
+      options: buildChartOptions('Tekanan (hPa)')
+    });
+  }
+
+  const ctxVib = document.getElementById('chart-vibration');
+  if (ctxVib) {
+    charts.vib = new Chart(ctxVib, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          {
+            label: 'Getaran (CPM)',
+            data: [],
+            yAxisID: 'yLeft',
+            borderColor: '#f43f5e',
+            backgroundColor: 'rgba(244, 63, 94, 0.15)',
+            fill: true,
+            tension: 0.25,
+            pointRadius: 3
+          },
+          {
+            label: 'Frekuensi (Hz)',
+            data: [],
+            yAxisID: 'yRight',
+            borderColor: '#fb923c',
+            borderDash: [4, 3],
+            tension: 0.25,
+            pointRadius: 2.5
+          }
+        ]
+      },
+      options: buildChartOptions('Getaran (CPM)', 'Frekuensi (Hz)')
+    });
+  }
+}
+
+function renderAllCharts(logs) {
+  const rangeSelect = document.getElementById('chart-time-range');
+  const range = rangeSelect ? rangeSelect.value : '1h';
+
+  const durationMap = {
+    '1h': 3600 * 1000,
+    '1d': 24 * 3600 * 1000,
+    '1w': 7 * 24 * 3600 * 1000,
+    '1m': 30 * 24 * 3600 * 1000
+  };
+
+  const validDates = logs
+    .map(item => parseTimestamp(item.timeline))
+    .filter(d => d !== null);
+
+  const latestDataTime = validDates.length > 0
+    ? Math.max(...validDates.map(d => d.getTime()))
+    : Date.now();
+
+  const anchorTime = (Date.now() - latestDataTime) <= (durationMap[range] || 0)
+    ? Date.now()
+    : latestDataTime;
+
+  const filtered = logs.filter(item => {
+    if (range === 'all') return true;
+    const dt = parseTimestamp(item.timeline);
+    if (!dt) return true;
+    return (anchorTime - dt.getTime()) <= durationMap[range];
+  });
+
+  let lastShownTag = '';
+  let lastBucketKey = '';
+  let xAxisTitle = 'Waktu';
+  const fullTimestamps = filtered.map(d => formatCleanDateTime(d.timeline));
+
+  const labels = filtered.map(item => {
+    const dt = parseTimestamp(item.timeline);
+    if (!dt) return formatCleanDateTime(item.timeline);
+
+    const pad = (n) => String(n).padStart(2, '0');
+    const dd = pad(dt.getDate());
+    const mm = pad(dt.getMonth() + 1);
+    const hh = pad(dt.getHours());
+    const min = pad(dt.getMinutes());
+
+    if (range === '1h') {
+      xAxisTitle = 'Menit (1 Jam Terakhir)';
+      const bucket = Math.floor(dt.getMinutes() / 5);
+      const bucketKey = `${hh}-${bucket}`;
+      if (bucketKey !== lastBucketKey) {
+        lastBucketKey = bucketKey;
+        return `${min}m`;
+      }
+      return '';
+    }
+
+    if (range === '1d') {
+      xAxisTitle = 'Jam : Menit (1 Hari Terakhir)';
+      const halfHour = Math.floor(dt.getMinutes() / 30);
+      const bucketKey = `${dd}-${hh}-${halfHour}`;
+      if (bucketKey !== lastBucketKey) {
+        lastBucketKey = bucketKey;
+        return `${hh}:${min}`;
+      }
+      return '';
+    }
+
+    if (range === '1w') {
+      xAxisTitle = 'Hari (1 Minggu Terakhir)';
+      const dayName = HARI_ID[dt.getDay()];
+      const dateUniqueKey = `${dd}-${mm}-${dayName}`;
+      if (dateUniqueKey !== lastShownTag) {
+        lastShownTag = dateUniqueKey;
+        return dayName;
+      }
+      return '';
+    }
+
+    xAxisTitle = range === '1m' ? 'Tanggal / Bulan (1 Bulan Terakhir)' : 'Tanggal / Bulan (Semua Data)';
+    const dateTag = `${dd}/${mm}`;
+    if (dateTag !== lastShownTag) {
+      lastShownTag = dateTag;
+      return dateTag;
+    }
+    return '';
+  });
+
+  if (charts.tilt) {
+    charts.tilt.options = buildChartOptions('Kemiringan (°)', null, xAxisTitle, fullTimestamps);
+    charts.tilt.data.labels = labels;
+    charts.tilt.data.datasets[0].data = filtered.map(d => Number(calcDeltaTheta(d.ax, d.ay, d.az, cachedConfig).toFixed(2)));
+    charts.tilt.update();
+  }
+
+  if (charts.climate) {
+    charts.climate.options = buildChartOptions('Suhu (°C)', 'Kelembapan (%)', xAxisTitle, fullTimestamps);
+    charts.climate.data.labels = labels;
+    charts.climate.data.datasets[0].data = filtered.map(d => d.suhuUdara);
+    charts.climate.data.datasets[1].data = filtered.map(d => d.humidityUdara);
+    charts.climate.data.datasets[2].data = filtered.map(d => d.humidity);
+    charts.climate.update();
+  }
+
+  if (charts.press) {
+    charts.press.options = buildChartOptions('Tekanan (hPa)', null, xAxisTitle, fullTimestamps);
+    charts.press.data.labels = labels;
+    charts.press.data.datasets[0].data = filtered.map(d => d.tekanan);
+    charts.press.update();
+  }
+
+  if (charts.vib) {
+    charts.vib.options = buildChartOptions('Getaran (CPM)', 'Frekuensi (Hz)', xAxisTitle, fullTimestamps);
+    charts.vib.data.labels = labels;
+    charts.vib.data.datasets[0].data = filtered.map(d => Number(d.getaran) || 0);
+    charts.vib.data.datasets[1].data = filtered.map(d => Number(((Number(d.getaran) || 0) / 60.0).toFixed(2)));
+    charts.vib.update();
+  }
+}
+
+/* ================= TABEL RIWAYAT (PAGINATION 10 BARIS) ================= */
+function renderLogTable(logs) {
+  const tbody = document.getElementById('log-table-body');
+  const infoText = document.getElementById('table-info-text');
+  const pageIndicator = document.getElementById('page-indicator');
+  const btnPrev = document.getElementById('btn-prev-page');
+  const btnNext = document.getElementById('btn-next-page');
+  if (!tbody) return;
+
+  const reversedLogs = [...logs].reverse();
+  const totalItems = reversedLogs.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / ROWS_PER_PAGE));
+
+  if (currentPage > totalPages) currentPage = totalPages;
+  if (currentPage < 1) currentPage = 1;
+
+  const startIndex = (currentPage - 1) * ROWS_PER_PAGE;
+  const pageItems = reversedLogs.slice(startIndex, startIndex + ROWS_PER_PAGE);
+
+  if (infoText) {
+    const shownEnd = Math.min(startIndex + ROWS_PER_PAGE, totalItems);
+    infoText.textContent = totalItems === 0
+      ? 'Belum ada data sensor'
+      : `Menampilkan ${startIndex + 1}–${shownEnd} dari ${totalItems} data`;
+  }
+  if (pageIndicator) pageIndicator.textContent = `Halaman ${currentPage} dari ${totalPages}`;
+  if (btnPrev) btnPrev.disabled = currentPage <= 1;
+  if (btnNext) btnNext.disabled = currentPage >= totalPages;
+
+  if (pageItems.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;">Belum ada data sensor.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = pageItems.map(row => {
+    const vib = Number(row.getaran) || 0;
+    const vibHz = (vib / 60.0).toFixed(2);
+    const evalRow = evaluateStatusJS(row, cachedConfig);
+    const cleanTime = formatCleanDateTime(row.timeline);
+    return `
+      <tr>
+        <td>${cleanTime}</td>
+        <td><strong>${evalRow.deltaTheta.toFixed(2)}°</strong></td>
+        <td>${row.humidity}%</td>
+        <td>${row.suhuUdara.toFixed(1)}°C</td>
+        <td>${row.humidityUdara}%</td>
+        <td>${row.tekanan.toFixed(1)}</td>
+        <td>${vib > 0 ? `⚠️ ${vib} CPM (${vibHz} Hz)` : '0 CPM'}</td>
+        <td><strong>${evalRow.status}</strong></td>
+        <td>${row.statusData}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function setText(id, val) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = val;
 }
