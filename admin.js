@@ -2,7 +2,8 @@
    NAMA FILE : admin.js
    FUNGSI    : Panel Admin EWS Tanah Longsor
                - Autentikasi Admin Tanpa Simpan Riwayat Login
-               - 6 Kartu Sensor + Deteksi Status Perangkat ESP32 Online / Offline
+               - Kontrol On-Demand Trigger ESP32 (Cooldown 1 Menit)
+               - 6 Kartu Sensor + Deteksi Status Perangkat ESP32 Online / Offline (10 Menit)
                - Kalibrasi Titik Nol, 6 Ambang Batas, Email CSV, & Hapus Log
                - 4 Grafik Dual Y-Axis + Smart Anchor Time Filter
                - Tabel Riwayat dengan Pagination 10 Baris/Halaman
@@ -25,6 +26,7 @@ let cachedConfig = {
 let isInitialFormLoaded = false;
 let activeAdminCredentials = null;
 let pollingTimer = null;
+let cooldownTimer = null;
 
 let currentPage = 1;
 const ROWS_PER_PAGE = 10;
@@ -177,6 +179,7 @@ function unlockAdminWorkspace(adminName) {
 
 function handleAdminLogout() {
   if (pollingTimer) clearInterval(pollingTimer);
+  if (cooldownTimer) clearInterval(cooldownTimer);
   clearAllLoginHistory();
   location.replace('admin.html');
 }
@@ -197,6 +200,84 @@ async function callProtectedAdminAction(actionName, extraParams = {}) {
 
   const res = await fetch(`${SCRIPT_URL}?${query.toString()}`);
   return await res.json();
+}
+
+/* ================= KONTROL MINTA DATA SEKARANG (COOLDOWN 1 MENIT) ================= */
+function mulaiCooldownTombol(detik) {
+  const btn = document.getElementById('btnRequestNow');
+  const btnText = document.getElementById('btnRequestText');
+  if (!btn || !btnText) return;
+
+  btn.disabled = true;
+  let sisa = detik;
+  btnText.textContent = `Tunggu (${sisa}d)`;
+
+  clearInterval(cooldownTimer);
+  cooldownTimer = setInterval(() => {
+    sisa--;
+    if (sisa <= 0) {
+      clearInterval(cooldownTimer);
+      btn.disabled = false;
+      btnText.textContent = 'Minta Data Sekarang';
+    } else {
+      btnText.textContent = `Tunggu (${sisa}d)`;
+    }
+  }, 1000);
+}
+
+async function requestDataSekarang() {
+  if (!activeAdminCredentials) {
+    alert('Silakan login admin terlebih dahulu.');
+    return;
+  }
+
+  const btn = document.getElementById('btnRequestNow');
+  const btnText = document.getElementById('btnRequestText');
+  const statusText = document.getElementById('syncStatusText');
+  const svgIcon = btn ? btn.querySelector('svg') : null;
+
+  if (btn) btn.disabled = true;
+  if (btnText) btnText.textContent = 'Menghubungi ESP32...';
+  if (svgIcon) svgIcon.classList.add('spin-icon');
+  if (statusText) statusText.innerHTML = 'Mengirim sinyal ke ESP32, mohon tunggu <strong>±5 detik</strong>...';
+
+  try {
+    const json = await callProtectedAdminAction('requestNow');
+    if (!json) return;
+
+    if (json.status === 'cooldown') {
+      if (svgIcon) svgIcon.classList.remove('spin-icon');
+      if (statusText) statusText.textContent = json.message;
+      mulaiCooldownTombol(json.remainingSeconds || 60);
+      return;
+    }
+
+    if (json.status === 'success') {
+      setTimeout(async () => {
+        await fetchDashboardData();
+        if (svgIcon) svgIcon.classList.remove('spin-icon');
+        if (statusText) {
+          const jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          statusText.innerHTML = `✅ Data terbaru berhasil dimuat pada <strong>${jam} WIB</strong>.`;
+        }
+        mulaiCooldownTombol(60);
+      }, 5500);
+    } else {
+      if (svgIcon) svgIcon.classList.remove('spin-icon');
+      if (statusText) statusText.textContent = `❌ ${json.message || 'Gagal meminta data.'}`;
+      if (btn) {
+        btn.disabled = false;
+        if (btnText) btnText.textContent = 'Minta Data Sekarang';
+      }
+    }
+  } catch (err) {
+    if (svgIcon) svgIcon.classList.remove('spin-icon');
+    if (statusText) statusText.textContent = '❌ Koneksi ke server gagal.';
+    if (btn) {
+      btn.disabled = false;
+      if (btnText) btnText.textContent = 'Minta Data Sekarang';
+    }
+  }
 }
 
 async function fetchDashboardData() {
@@ -226,13 +307,11 @@ function parseTimestamp(str) {
 
   const s = String(str).trim();
 
-  // 1. Format ISO: YYYY-MM-DD HH:mm:ss
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
     const d = new Date(s.replace(' ', 'T'));
     return isNaN(d.getTime()) ? null : d;
   }
 
-  // 2. Format Indonesia / Sheets: DD/MM/YYYY HH:mm:ss
   const dmyMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[\s,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
   if (dmyMatch) {
     const day = parseInt(dmyMatch[1], 10);
@@ -245,7 +324,6 @@ function parseTimestamp(str) {
     return isNaN(d.getTime()) ? null : d;
   }
 
-  // 3. Format Date string bawaan JS
   const dNative = new Date(s);
   return isNaN(dNative.getTime()) ? null : dNative;
 }
@@ -381,11 +459,11 @@ function updateStatusBanner(evalResult) {
   const icon = document.getElementById('banner-icon');
   if (!banner || !title || !desc) return;
 
-  // Cek apakah data terakhir dari ESP32 sudah tertinggal lebih dari 2 menit (120 detik)
+  // Batas offline: 10 menit (600 detik), menyesuaikan auto-kirim ESP32 tiap 5 menit
   const latest = cachedLogs[cachedLogs.length - 1];
   const lastDt = latest ? parseTimestamp(latest.timeline) : null;
   const diffSec = lastDt ? Math.floor((Date.now() - lastDt.getTime()) / 1000) : 0;
-  const isEspOffline = lastDt && diffSec > 120;
+  const isEspOffline = lastDt && diffSec > 600;
 
   let offlineNotice = '';
   if (isEspOffline) {
@@ -994,125 +1072,4 @@ function setText(id, val) {
 function setVal(id, val) {
   const el = document.getElementById(id);
   if (el) el.value = val;
-}
-
-async function requestDataSekarang() {
-  const btn = document.getElementById("btnRequestNow");
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "⏳ Meminta ESP32 membaca sensor...";
-  }
-
-  try {
-    // Sesuaikan nama variabel kredensial admin dengan yang dipakai di admin.js kamu
-    const user = encodeURIComponent(currentAdminUser || sessionStorage.getItem("adminUser") || "");
-    const pass = encodeURIComponent(currentAdminPass || sessionStorage.getItem("adminPass") || "");
-
-    const res = await fetch(`${SCRIPT_URL}?action=requestNow&user=${user}&pass=${pass}`);
-    const json = await res.json();
-
-    if (json.status === "success") {
-      // Tunggu 4 detik agar ESP32 selesai membaca sensor & mengirim ke Sheet, lalu muat ulang tampilan
-      setTimeout(async () => {
-        await fetchDashboardData(); // Sesuaikan dengan nama fungsi refresh data di admin.js
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = "🔄 Minta Data Terbaru Sekarang";
-        }
-      }, 4000);
-    } else {
-      alert(json.message || "Gagal mengirim perintah.");
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = "🔄 Minta Data Terbaru Sekarang";
-      }
-    }
-  } catch (err) {
-    alert("Terjadi kesalahan koneksi ke server.");
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "🔄 Minta Data Terbaru Sekarang";
-    }
-  }
-}
-
-let cooldownTimer = null;
-
-function mulaiCooldownTombol(detik) {
-  const btn = document.getElementById("btnRequestNow");
-  const btnText = document.getElementById("btnRequestText");
-  if (!btn || !btnText) return;
-
-  btn.disabled = true;
-  let sisa = detik;
-  btnText.textContent = `Tunggu (${sisa}d)`;
-
-  clearInterval(cooldownTimer);
-  cooldownTimer = setInterval(() => {
-    sisa--;
-    if (sisa <= 0) {
-      clearInterval(cooldownTimer);
-      btn.disabled = false;
-      btnText.textContent = "Minta Data Sekarang";
-    } else {
-      btnText.textContent = `Tunggu (${sisa}d)`;
-    }
-  }, 1000);
-}
-
-async function requestDataSekarang() {
-  const btn = document.getElementById("btnRequestNow");
-  const btnText = document.getElementById("btnRequestText");
-  const statusText = document.getElementById("syncStatusText");
-  const svgIcon = btn ? btn.querySelector("svg") : null;
-
-  if (btn) btn.disabled = true;
-  if (btnText) btnText.textContent = "Menghubungi ESP32...";
-  if (svgIcon) svgIcon.classList.add("spin-icon");
-  if (statusText) statusText.innerHTML = "Mengirim sinyal ke ESP32, mohon tunggu <strong>±5 detik</strong>...";
-
-  try {
-    // Sesuaikan nama variabel kredensial login di admin.js kamu
-    const user = encodeURIComponent(window.adminUser || sessionStorage.getItem("adminUser") || "");
-    const pass = encodeURIComponent(window.adminPass || sessionStorage.getItem("adminPass") || "");
-
-    const res = await fetch(`${SCRIPT_URL}?action=requestNow&user=${user}&pass=${pass}`);
-    const json = await res.json();
-
-    if (json.status === "cooldown") {
-      if (svgIcon) svgIcon.classList.remove("spin-icon");
-      if (statusText) statusText.textContent = json.message;
-      mulaiCooldownTombol(json.remainingSeconds || 60);
-      return;
-    }
-
-    if (json.status === "success") {
-      // Tunggu 5 detik agar ESP32 sempat membaca sensor (cek tiap 3d) & POST ke Google Sheets
-      setTimeout(async () => {
-        if (typeof loadDashboardData === "function") await loadDashboardData();
-        else if (typeof fetchDashboardData === "function") await fetchDashboardData();
-
-        if (svgIcon) svgIcon.classList.remove("spin-icon");
-        if (statusText) {
-          const jam = new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-          statusText.innerHTML = `✅ Data terbaru berhasil dimuat pada <strong>${jam} WIB</strong>.`;
-        }
-        mulaiCooldownTombol(60); // Kunci tombol selama 1 menit
-      }, 5000);
-    } else {
-      if (svgIcon) svgIcon.classList.remove("spin-icon");
-      if (statusText) statusText.textContent = `❌ ${json.message || "Gagal meminta data."}`;
-      if (btn) {
-        btn.disabled = false;
-        if (btnText) btnText.textContent = "Minta Data Sekarang";
-      }
-    }
-  } catch (err) {
-    if (svgIcon) svgIcon.classList.remove("spin-icon");
-    if (statusText) statusText.textContent = "❌ Koneksi ke server gagal.";
-    if (btn) {
-      btn.disabled = false;
-      if (btnText) btnText.textContent = "Minta Data Sekarang";
-    }
-  }
 }
