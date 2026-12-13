@@ -1073,3 +1073,27 @@ function setVal(id, val) {
   const el = document.getElementById(id);
   if (el) el.value = val;
 }
+
+function unlockAdminWorkspace(adminName) {
+  const loginSec = document.getElementById('login-section');
+  const workspace = document.getElementById('admin-workspace');
+  const syncSec = document.getElementById('admin-sync-section');
+  const badge = document.getElementById('admin-name-badge');
+  const btnLogout = document.getElementById('btn-logout');
+
+  if (loginSec) loginSec.classList.add('hidden');
+  if (workspace) workspace.classList.remove('hidden');
+  if (syncSec) {
+    syncSec.classList.remove('hidden');
+    syncSec.style.display = 'flex';
+  }
+  if (badge) { badge.textContent = `Admin: ${adminName}`; badge.classList.remove('hidden'); }
+  if (btnLogout) btnLogout.classList.remove('hidden');
+
+  initThreeJS();
+  initCharts();
+  fetchDashboardData();
+
+  if (pollingTimer) clearInterval(pollingTimer);
+  pollingTimer = setInterval(fetchDashboardData, 5000);
+}
